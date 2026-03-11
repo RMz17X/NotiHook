@@ -47,6 +47,7 @@ jobs:
           apk_name="NotiHook-v${version_name}-release.apk"
           apk_path="app/build/outputs/apk/release/${apk_name}"
           mapping_path="app/build/outputs/mapping/release/mapping.txt"
+          notes_path="${RUNNER_TEMP}/release-notes-${version_name}.md"
 
           {
             echo "version_name=${version_name}"
@@ -55,6 +56,51 @@ jobs:
             echo "apk_name=${apk_name}"
             echo "apk_path=${apk_path}"
             echo "mapping_path=${mapping_path}"
+            echo "notes_path=${notes_path}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Extract release notes from changelog
+        id: notes
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          changelog_file="CHANGELOG.md"
+          tag_name="${{ steps.meta.outputs.tag_name }}"
+          notes_path="${{ steps.meta.outputs.notes_path }}"
+
+          if [[ ! -f "${changelog_file}" ]]; then
+            echo "Missing ${changelog_file}" >&2
+            exit 1
+          fi
+
+          awk -v target="${tag_name}" '
+            BEGIN {
+              capture = 0
+            }
+            /^##[[:space:]]+/ {
+              heading = $0
+              sub(/^##[[:space:]]+/, "", heading)
+              if (capture) {
+                exit
+              }
+              if (heading == target) {
+                capture = 1
+                next
+              }
+            }
+            capture {
+              print
+            }
+          ' "${changelog_file}" > "${notes_path}"
+
+          if [[ ! -s "${notes_path}" ]]; then
+            echo "No changelog section found for ${tag_name} in ${changelog_file}" >&2
+            exit 1
+          fi
+
+          {
+            echo "notes_path=${notes_path}"
           } >> "${GITHUB_OUTPUT}"
 
       - name: Decode signing keystore
@@ -136,7 +182,12 @@ jobs:
               --repo "${public_repo}" \
               --target main \
               --title "${{ steps.meta.outputs.tag_name }}" \
-              --notes "Automated release artifact from private source repository."
+              --notes-file "${{ steps.notes.outputs.notes_path }}"
+          else
+            gh release edit "${{ steps.meta.outputs.tag_name }}" \
+              --repo "${public_repo}" \
+              --title "${{ steps.meta.outputs.tag_name }}" \
+              --notes-file "${{ steps.notes.outputs.notes_path }}"
           fi
 
           gh release upload "${{ steps.meta.outputs.tag_name }}" \
