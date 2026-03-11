@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="180" alt="NotiHook Icon" />
+  <img src="docs/images/icon.png" width="180" alt="NotiHook Icon" />
 </p>
 
 <div align="center">
