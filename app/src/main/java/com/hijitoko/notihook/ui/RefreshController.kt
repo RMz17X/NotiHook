@@ -2,7 +2,6 @@ package com.hijitoko.notihook.ui
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.tryLock
 
 internal class RefreshController(
     private val refreshing: MutableStateFlow<Boolean>,

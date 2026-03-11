@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,7 +54,6 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -294,7 +294,6 @@ private fun MainScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppsTab(
     appItems: List<AppUiItem>,
@@ -371,142 +370,155 @@ private fun AppsTab(
             label = { Text(stringResource(R.string.search_apps_label)) },
             placeholder = { Text(stringResource(R.string.search_apps_placeholder)) }
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SummaryChip(
-                label = stringResource(R.string.summary_all),
-                value = appItems.size.toString(),
-                highlighted = appFilter == AppListFilter.ALL,
-                onClick = { appFilter = AppListFilter.ALL }
-            )
-            SummaryChip(
-                label = stringResource(R.string.summary_active),
-                value = enabledCount.toString(),
-                highlighted = appFilter == AppListFilter.ACTIVE,
-                onClick = { appFilter = AppListFilter.ACTIVE }
-            )
-            SummaryChip(label = stringResource(R.string.summary_off), value = inactiveCount.toString())
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SummaryChip(
+                    label = stringResource(R.string.summary_all),
+                    value = appItems.size.toString(),
+                    highlighted = appFilter == AppListFilter.ALL,
+                    onClick = { appFilter = AppListFilter.ALL }
+                )
+                SummaryChip(
+                    label = stringResource(R.string.summary_active),
+                    value = enabledCount.toString(),
+                    highlighted = appFilter == AppListFilter.ACTIVE,
+                    onClick = { appFilter = AppListFilter.ACTIVE }
+                )
+                SummaryChip(label = stringResource(R.string.summary_off), value = inactiveCount.toString())
+            }
+            IconButton(onClick = onRefresh, enabled = !refreshing) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = stringResource(R.string.recheck)
+                )
+            }
         }
 
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = onRefresh,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                when {
-                    appItems.isEmpty() -> CenterAlignedEmptyState(
-                        title = stringResource(R.string.empty_apps_title),
-                        body = stringResource(R.string.empty_apps_body)
-                    )
+            when {
+                appItems.isEmpty() -> CenterAlignedEmptyState(
+                    title = stringResource(R.string.empty_apps_title),
+                    body = stringResource(R.string.empty_apps_body)
+                )
 
-                    filteredItems.isEmpty() -> CenterAlignedEmptyState(
-                        title = stringResource(R.string.empty_search_result),
-                        body = ""
-                    )
+                filteredItems.isEmpty() -> CenterAlignedEmptyState(
+                    title = stringResource(R.string.empty_search_result),
+                    body = ""
+                )
 
-                    else -> LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(filteredItems, key = { it.packageName }) { item ->
-                            OutlinedCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onOpenConfig(item) },
-                                colors = CardDefaults.outlinedCardColors(
-                                    containerColor = if (item.enabled) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surface
-                                    }
-                                ),
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = if (item.enabled) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    }
-                                )
-                            ) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(filteredItems, key = { it.packageName }) { item ->
+                        OutlinedCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenConfig(item) },
+                            colors = CardDefaults.outlinedCardColors(
+                                containerColor = if (item.enabled) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                }
+                            ),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (item.enabled) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            )
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.weight(1f),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(
-                                            modifier = Modifier.weight(1f),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            AppListIcon(packageName = item.packageName, appName = item.appName)
-                                            Spacer(Modifier.width(12.dp))
-                                            Column {
-                                                Text(item.appName, fontWeight = FontWeight.SemiBold)
-                                                Text(
-                                                    item.packageName,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
+                                        AppListIcon(packageName = item.packageName, appName = item.appName)
+                                        Spacer(Modifier.width(12.dp))
+                                        Column {
+                                            Text(item.appName, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                item.packageName,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
+                                    }
+                                    Surface(
+                                        shape = MaterialTheme.shapes.small,
+                                        color = if (item.enabled) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        }
+                                    ) {
+                                        Text(
+                                            text = if (item.enabled) stringResource(R.string.app_status_active) else stringResource(R.string.app_status_off),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (item.enabled) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            if (item.enabled) stringResource(R.string.app_catch_active) else stringResource(R.string.app_catch_inactive),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            if (notificationAccessEnabled) stringResource(R.string.app_list_tap_hint_ready)
+                                            else stringResource(R.string.app_list_tap_hint_permission),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (item.forwardEnabled) {
                                         Surface(
                                             shape = MaterialTheme.shapes.small,
-                                            color = if (item.enabled) {
-                                                MaterialTheme.colorScheme.primaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceVariant
-                                            }
+                                            color = MaterialTheme.colorScheme.secondaryContainer
                                         ) {
                                             Text(
-                                                text = if (item.enabled) stringResource(R.string.app_status_active) else stringResource(R.string.app_status_off),
+                                                text = stringResource(R.string.badge_api),
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                                 style = MaterialTheme.typography.labelMedium,
-                                                color = if (item.enabled) {
-                                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                }
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
                                             )
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                if (item.enabled) stringResource(R.string.app_catch_active) else stringResource(R.string.app_catch_inactive),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                if (notificationAccessEnabled) stringResource(R.string.app_list_tap_hint_ready)
-                                                else stringResource(R.string.app_list_tap_hint_permission),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        if (item.forwardEnabled) {
-                                            Surface(
-                                                shape = MaterialTheme.shapes.small,
-                                                color = MaterialTheme.colorScheme.secondaryContainer
-                                            ) {
-                                                Text(
-                                                    text = stringResource(R.string.badge_api),
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                                )
-                                            }
                                         }
                                     }
                                 }
