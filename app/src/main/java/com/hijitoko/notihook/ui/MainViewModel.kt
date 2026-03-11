@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class AppUiItem(
     val packageName: String,
@@ -44,6 +46,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val backgroundVerification = MutableStateFlow(BackgroundVerificationState(false, false))
     private val selectedTab = MutableStateFlow(0)
     private val editingConfig = MutableStateFlow<PerAppConfigForm?>(null)
+    private val appsRefreshing = MutableStateFlow(false)
+    private val appsRefreshMutex = Mutex()
 
     val globalSettings: StateFlow<GlobalSettingsEntity> = repository.observeGlobalSettings()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GlobalSettingsEntity())
@@ -70,6 +74,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val selectedTabIndex: StateFlow<Int> = selectedTab
     val editingConfigState: StateFlow<PerAppConfigForm?> = editingConfig
     val backgroundVerificationState: StateFlow<BackgroundVerificationState> = backgroundVerification
+    val appsRefreshingState: StateFlow<Boolean> = appsRefreshing
 
     init {
         loadInstalledApps()
@@ -151,9 +156,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshApps() {
+        loadInstalledApps()
+    }
+
     private fun loadInstalledApps() {
         viewModelScope.launch {
-            installedApps.value = repository.getInstalledApps()
+            appsRefreshMutex.withLock {
+                appsRefreshing.value = true
+                try {
+                    installedApps.value = repository.getInstalledApps()
+                } finally {
+                    appsRefreshing.value = false
+                }
+            }
         }
     }
 

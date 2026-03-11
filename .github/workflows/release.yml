@@ -1,4 +1,4 @@
-name: Release Linux Build
+name: Release Android
 
 permissions:
   contents: write
@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   build-release:
-    if: github.repository == 'rickicode/NotiHook'
+    if: github.repository == 'rickicode/NotiHook-Private'
     runs-on: ubuntu-latest
 
     steps:
@@ -122,9 +122,24 @@ jobs:
       - name: Upload asset to GitHub release
         shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
         run: |
           set -euo pipefail
+          public_repo="rickicode/NotiHook"
+          if [[ -z "${GITHUB_TOKEN}" ]]; then
+            echo "Missing secret PUBLIC_REPO_TOKEN" >&2
+            exit 1
+          fi
+
+          if ! gh release view "${{ steps.meta.outputs.tag_name }}" --repo "${public_repo}" >/dev/null 2>&1; then
+            gh release create "${{ steps.meta.outputs.tag_name }}" \
+              --repo "${public_repo}" \
+              --target main \
+              --title "${{ steps.meta.outputs.tag_name }}" \
+              --notes "Automated release artifact from private source repository."
+          fi
+
           gh release upload "${{ steps.meta.outputs.tag_name }}" \
+            --repo "${public_repo}" \
             "${{ steps.meta.outputs.apk_path }}" \
             --clobber

@@ -53,6 +53,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -75,6 +76,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.viewinterop.AndroidView
@@ -158,6 +160,7 @@ private fun MainScreen(
     val histories by viewModel.histories.collectAsState()
     val global by viewModel.globalSettings.collectAsState()
     val background by viewModel.backgroundVerificationState.collectAsState()
+    val appsRefreshing by viewModel.appsRefreshingState.collectAsState()
     val editingConfig by viewModel.editingConfigState.collectAsState()
     val hostActivity = context.findActivity()
     val interstitialController = remember(context) {
@@ -257,7 +260,9 @@ private fun MainScreen(
             when (tabIndex) {
                 0 -> AppsTab(
                     appItems = appItems,
+                    refreshing = appsRefreshing,
                     notificationAccessEnabled = background.notificationAccessEnabled,
+                    onRefresh = viewModel::refreshApps,
                     onOpenSettings = { viewModel.selectTab(2) },
                     onOpenConfig = { item ->
                         if (hostActivity == null) {
@@ -289,10 +294,13 @@ private fun MainScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppsTab(
     appItems: List<AppUiItem>,
+    refreshing: Boolean,
     notificationAccessEnabled: Boolean,
+    onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenConfig: (AppUiItem) -> Unit,
 ) {
@@ -379,122 +387,126 @@ private fun AppsTab(
             SummaryChip(label = stringResource(R.string.summary_off), value = inactiveCount.toString())
         }
 
-        Box(
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = onRefresh,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            when {
-                appItems.isEmpty() -> CenterAlignedEmptyState(
-                    title = stringResource(R.string.empty_apps_title),
-                    body = stringResource(R.string.empty_apps_body)
-                )
+            Box(modifier = Modifier.fillMaxSize()) {
+                when {
+                    appItems.isEmpty() -> CenterAlignedEmptyState(
+                        title = stringResource(R.string.empty_apps_title),
+                        body = stringResource(R.string.empty_apps_body)
+                    )
 
-                filteredItems.isEmpty() -> CenterAlignedEmptyState(
-                    title = stringResource(R.string.empty_search_result),
-                    body = ""
-                )
+                    filteredItems.isEmpty() -> CenterAlignedEmptyState(
+                        title = stringResource(R.string.empty_search_result),
+                        body = ""
+                    )
 
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(filteredItems, key = { it.packageName }) { item ->
-                        OutlinedCard(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenConfig(item) },
-                            colors = CardDefaults.outlinedCardColors(
-                                containerColor = if (item.enabled) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
-                                } else {
-                                    MaterialTheme.colorScheme.surface
-                                }
-                            ),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (item.enabled) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            )
-                        ) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                    else -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(filteredItems, key = { it.packageName }) { item ->
+                            OutlinedCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenConfig(item) },
+                                colors = CardDefaults.outlinedCardColors(
+                                    containerColor = if (item.enabled) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    }
+                                ),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (item.enabled) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                )
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                     Row(
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        AppListIcon(packageName = item.packageName, appName = item.appName)
-                                        Spacer(Modifier.width(12.dp))
-                                        Column {
-                                            Text(item.appName, fontWeight = FontWeight.SemiBold)
-                                            Text(
-                                                item.packageName,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        shape = MaterialTheme.shapes.small,
-                                        color = if (item.enabled) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceVariant
-                                        }
-                                    ) {
-                                        Text(
-                                            text = if (item.enabled) stringResource(R.string.app_status_active) else stringResource(R.string.app_status_off),
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (item.enabled) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            AppListIcon(packageName = item.packageName, appName = item.appName)
+                                            Spacer(Modifier.width(12.dp))
+                                            Column {
+                                                Text(item.appName, fontWeight = FontWeight.SemiBold)
+                                                Text(
+                                                    item.packageName,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
-                                        )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            if (item.enabled) stringResource(R.string.app_catch_active) else stringResource(R.string.app_catch_inactive),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            if (notificationAccessEnabled) stringResource(R.string.app_list_tap_hint_ready)
-                                            else stringResource(R.string.app_list_tap_hint_permission),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (item.forwardEnabled) {
+                                        }
                                         Surface(
                                             shape = MaterialTheme.shapes.small,
-                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                            color = if (item.enabled) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant
+                                            }
                                         ) {
                                             Text(
-                                                text = stringResource(R.string.badge_api),
+                                                text = if (item.enabled) stringResource(R.string.app_status_active) else stringResource(R.string.app_status_off),
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                                 style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                color = if (item.enabled) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
                                             )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                if (item.enabled) stringResource(R.string.app_catch_active) else stringResource(R.string.app_catch_inactive),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                if (notificationAccessEnabled) stringResource(R.string.app_list_tap_hint_ready)
+                                                else stringResource(R.string.app_list_tap_hint_permission),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (item.forwardEnabled) {
+                                            Surface(
+                                                shape = MaterialTheme.shapes.small,
+                                                color = MaterialTheme.colorScheme.secondaryContainer
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.badge_api),
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -793,31 +805,26 @@ private fun SettingsTab(
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text(stringResource(R.string.settings_permissions_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        PermissionStatusRow(
+                        PermissionActionCard(
+                            icon = Icons.Rounded.Notifications,
                             title = stringResource(R.string.permission_notification_title),
                             description = stringResource(R.string.permission_notification_body),
-                            active = notificationAccessEnabled
+                            active = notificationAccessEnabled,
+                            actionLabel = stringResource(R.string.allow_notification),
+                            onAction = if (notificationAccessEnabled) null else onOpenNotificationAccess
                         )
-                        PermissionStatusRow(
+                        PermissionActionCard(
+                            icon = Icons.Rounded.Settings,
                             title = stringResource(R.string.permission_battery_title),
                             description = stringResource(R.string.permission_battery_body),
-                            active = batteryIgnored
+                            active = batteryIgnored,
+                            actionLabel = stringResource(R.string.allow_battery),
+                            onAction = if (batteryIgnored) null else onOpenBatteryOptimization
                         )
-                        if (!notificationAccessEnabled || !batteryIgnored) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (!notificationAccessEnabled) {
-                                    OutlinedButton(onClick = onOpenNotificationAccess) {
-                                        Text(stringResource(R.string.allow_notification))
-                                    }
-                                }
-                                if (!batteryIgnored) {
-                                    OutlinedButton(onClick = onOpenBatteryOptimization) {
-                                        Text(stringResource(R.string.allow_battery))
-                                    }
-                                }
-                            }
-                        }
-                        OutlinedButton(onClick = onRefreshVerification) {
+                        OutlinedButton(
+                            onClick = onRefreshVerification,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text(stringResource(R.string.recheck))
                         }
                     }
@@ -901,43 +908,102 @@ private fun SettingsTab(
 }
 
 @Composable
-private fun PermissionStatusRow(
+private fun PermissionActionCard(
+    icon: ImageVector,
     title: String,
     description: String,
     active: Boolean,
+    actionLabel: String,
+    onAction: (() -> Unit)?,
 ) {
-    Row(
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top
-    ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, fontWeight = FontWeight.Medium)
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Surface(
-            shape = MaterialTheme.shapes.small,
+        border = BorderStroke(
+            width = 1.dp,
             color = if (active) {
-                MaterialTheme.colorScheme.primaryContainer
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
             } else {
-                MaterialTheme.colorScheme.errorContainer
+                MaterialTheme.colorScheme.outlineVariant
             }
+        ),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = if (active) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = if (active) stringResource(R.string.status_active) else stringResource(R.string.status_inactive),
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (active) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onErrorContainer
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                Surface(
+                    modifier = Modifier.size(44.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (active) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (active) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            }
+                        )
+                    }
                 }
-            )
+                Spacer(Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(title, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = if (active) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    }
+                ) {
+                    Text(
+                        text = if (active) stringResource(R.string.status_active) else stringResource(R.string.status_inactive),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (active) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        }
+                    )
+                }
+            }
+            if (onAction != null) {
+                Button(
+                    onClick = onAction,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(actionLabel)
+                }
+            }
         }
     }
 }
