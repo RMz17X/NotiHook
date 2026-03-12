@@ -95,6 +95,7 @@ import com.hijitoko.notihook.data.PayloadType
 import com.hijitoko.notihook.ui.AppUiItem
 import com.hijitoko.notihook.ui.MainViewModel
 import com.hijitoko.notihook.ui.theme.NotiHookTheme
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -174,6 +175,12 @@ private fun MainScreen(
     if (editingConfig != null) {
         BackHandler(onBack = viewModel::closePerAppConfig)
         val currentItem = appItems.firstOrNull { it.packageName == editingConfig!!.packageName }
+        LaunchedEffect(editingConfig!!.packageName, hostActivity) {
+            if (hostActivity == null) return@LaunchedEffect
+
+            delay(3_000)
+            interstitialController.showIfAvailable(hostActivity)
+        }
         PerAppConfigScreen(
             packageName = editingConfig!!.packageName,
             appName = editingConfig!!.appName,
@@ -264,15 +271,7 @@ private fun MainScreen(
                     notificationAccessEnabled = background.notificationAccessEnabled,
                     onRefresh = viewModel::refreshApps,
                     onOpenSettings = { viewModel.selectTab(2) },
-                    onOpenConfig = { item ->
-                        if (hostActivity == null) {
-                            viewModel.openPerAppConfig(item)
-                        } else {
-                            interstitialController.showOrContinue(hostActivity) {
-                                viewModel.openPerAppConfig(item)
-                            }
-                        }
-                    },
+                    onOpenConfig = viewModel::openPerAppConfig,
                 )
 
                 1 -> HistoriesTab(histories = histories)
@@ -1412,14 +1411,10 @@ private class InterstitialAdController(
         )
     }
 
-    fun showOrContinue(
-        activity: Activity,
-        onComplete: () -> Unit,
-    ) {
+    fun showIfAvailable(activity: Activity) {
         val ad = interstitialAd
         if (ad == null) {
             preload()
-            onComplete()
             return
         }
 
@@ -1427,12 +1422,10 @@ private class InterstitialAdController(
         ad.fullScreenContentCallback = object : FullScreenContentCallback() {
             override fun onAdDismissedFullScreenContent() {
                 preload()
-                onComplete()
             }
 
             override fun onAdFailedToShowFullScreenContent(error: com.google.android.gms.ads.AdError) {
                 preload()
-                onComplete()
             }
         }
         ad.show(activity)
