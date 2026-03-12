@@ -13,8 +13,13 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.hijitoko.notihook.forward.AdditionalValuesCodec
 import com.hijitoko.notihook.worker.ForwardNotificationWorker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 data class InstalledAppItem(
@@ -22,8 +27,22 @@ data class InstalledAppItem(
     val appName: String,
 )
 
+data class AppUpdateInfo(
+    val versionName: String,
+    val releaseNotes: String,
+    val releaseUrl: String,
+    val downloadUrl: String,
+)
+
+sealed interface AppUpdateCheckResult {
+    data class Available(val update: AppUpdateInfo) : AppUpdateCheckResult
+    data object NoUpdate : AppUpdateCheckResult
+    data object Failure : AppUpdateCheckResult
+}
+
 class NotificationRepository(private val context: Context) {
     private val dao = AppDatabase.getInstance(context).notificationCatcherDao()
+    private val httpClient = OkHttpClient()
 
     fun observeEnabledHistories(): Flow<List<NotificationRecordEntity>> = dao.observeEnabledHistories()
 
@@ -171,6 +190,65 @@ class NotificationRepository(private val context: Context) {
         return apps
     }
 
+    suspend fun checkAppUpdate(): AppUpdateCheckResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url(LATEST_RELEASE_URL)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .build()
+
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext AppUpdateCheckResult.Failure
+
+                val body = response.body?.string().orEmpty()
+                if (body.isBlank()) return@withContext AppUpdateCheckResult.Failure
+
+                val json = JSONObject(body)
+                val latestTag = json.optString("tag_name").removePrefix("v").trim()
+                if (latestTag.isBlank()) return@withContext AppUpdateCheckResult.Failure
+
+                val currentVersion = resolveCurrentVersionName()
+                if (compareVersions(latestTag, currentVersion) <= 0) {
+                    return@withContext AppUpdateCheckResult.NoUpdate
+                }
+
+                val releaseUrl = json.optString("html_url").ifBlank { PUBLIC_REPO_URL }
+                val releaseNotes = json.optString("body").trim()
+                val assets = json.optJSONArray("assets")
+                val apkDownloadUrl = buildList {
+                    if (assets != null) {
+                        for (index in 0 until assets.length()) {
+                            val asset = assets.optJSONObject(index) ?: continue
+                            val name = asset.optString("name")
+                            val url = asset.optString("browser_download_url")
+                            if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
+                                add(url)
+                            }
+                        }
+                    }
+                }.firstOrNull() ?: releaseUrl
+
+                AppUpdateCheckResult.Available(
+                    AppUpdateInfo(
+                        versionName = latestTag,
+                        releaseNotes = releaseNotes,
+                        releaseUrl = releaseUrl,
+                        downloadUrl = apkDownloadUrl,
+                    )
+                )
+            }
+        }.getOrElse { AppUpdateCheckResult.Failure }
+    }
+
+    suspend fun getAvailableAppUpdate(): AppUpdateInfo? {
+        return when (val result = checkAppUpdate()) {
+            is AppUpdateCheckResult.Available -> result.update
+            AppUpdateCheckResult.NoUpdate -> null
+            AppUpdateCheckResult.Failure -> null
+        }
+    }
+
     private fun enqueueForward(notificationId: Long) {
         val request = OneTimeWorkRequestBuilder<ForwardNotificationWorker>()
             .setConstraints(
@@ -207,5 +285,35 @@ class NotificationRepository(private val context: Context) {
         fun fromWorker(worker: CoroutineWorker): NotificationRepository {
             return NotificationRepository(worker.applicationContext)
         }
+
+        private const val PUBLIC_REPO_URL = "https://github.com/rickicode/NotiHook"
+        private const val LATEST_RELEASE_URL = "https://api.github.com/repos/rickicode/NotiHook/releases/latest"
+
+        private fun compareVersions(left: String, right: String): Int {
+            val leftParts = left.removePrefix("v").split('.', '-', '_')
+            val rightParts = right.removePrefix("v").split('.', '-', '_')
+            val maxSize = maxOf(leftParts.size, rightParts.size)
+
+            for (index in 0 until maxSize) {
+                val leftPart = leftParts.getOrNull(index).orEmpty()
+                val rightPart = rightParts.getOrNull(index).orEmpty()
+                val numericCompare = leftPart.toIntOrNull()?.compareTo(rightPart.toIntOrNull() ?: 0)
+
+                val result = when {
+                    numericCompare != null -> numericCompare
+                    leftPart == rightPart -> 0
+                    else -> leftPart.compareTo(rightPart)
+                }
+
+                if (result != 0) return result
+            }
+
+            return 0
+        }
+    }
+
+    private fun resolveCurrentVersionName(): String {
+        val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+        return packageInfo.versionName?.removePrefix("v")?.trim().orEmpty()
     }
 }

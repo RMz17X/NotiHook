@@ -7,8 +7,10 @@ import com.hijitoko.notihook.data.GlobalSettingsEntity
 import com.hijitoko.notihook.data.HttpMethod
 import com.hijitoko.notihook.data.InstalledAppItem
 import com.hijitoko.notihook.data.NotificationRecordEntity
+import com.hijitoko.notihook.data.AppUpdateCheckResult
 import com.hijitoko.notihook.data.NotificationRepository
 import com.hijitoko.notihook.data.PayloadType
+import com.hijitoko.notihook.data.AppUpdateInfo
 import com.hijitoko.notihook.forward.AdditionalValuesCodec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -46,6 +48,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val editingConfig = MutableStateFlow<PerAppConfigForm?>(null)
     private val appsRefreshing = MutableStateFlow(false)
     private val appsRefreshController = RefreshController(appsRefreshing)
+    private val appUpdate = MutableStateFlow<AppUpdateInfo?>(null)
+    private val updateCheckInProgress = MutableStateFlow(false)
+    private val updateCheckToastMessage = MutableStateFlow<String?>(null)
 
     val globalSettings: StateFlow<GlobalSettingsEntity> = repository.observeGlobalSettings()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GlobalSettingsEntity())
@@ -73,10 +78,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val editingConfigState: StateFlow<PerAppConfigForm?> = editingConfig
     val backgroundVerificationState: StateFlow<BackgroundVerificationState> = backgroundVerification
     val appsRefreshingState: StateFlow<Boolean> = appsRefreshing
+    val appUpdateState: StateFlow<AppUpdateInfo?> = appUpdate
+    val updateCheckInProgressState: StateFlow<Boolean> = updateCheckInProgress
+    val updateCheckToastMessageState: StateFlow<String?> = updateCheckToastMessage
 
     init {
         loadInstalledApps()
         refreshBackgroundVerification()
+        checkForAppUpdate()
     }
 
     fun selectTab(index: Int) {
@@ -158,6 +167,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadInstalledApps()
     }
 
+    fun dismissAppUpdate() {
+        appUpdate.value = null
+    }
+
+    fun checkForAppUpdateManually() {
+        if (updateCheckInProgress.value) return
+
+        viewModelScope.launch {
+            updateCheckInProgress.value = true
+            try {
+                when (val result = repository.checkAppUpdate()) {
+                    is AppUpdateCheckResult.Available -> {
+                        appUpdate.value = result.update
+                    }
+                    AppUpdateCheckResult.NoUpdate -> {
+                        updateCheckToastMessage.value = "APP_UPDATE_NONE"
+                    }
+                    AppUpdateCheckResult.Failure -> {
+                        updateCheckToastMessage.value = "APP_UPDATE_FAILED"
+                    }
+                }
+            } finally {
+                updateCheckInProgress.value = false
+            }
+        }
+    }
+
+    fun consumeUpdateCheckToast() {
+        updateCheckToastMessage.value = null
+    }
+
     private fun loadInstalledApps() {
         if (!appsRefreshController.begin()) return
         viewModelScope.launch {
@@ -166,6 +206,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 appsRefreshController.end()
             }
+        }
+    }
+
+    private fun checkForAppUpdate() {
+        viewModelScope.launch {
+            appUpdate.value = repository.getAvailableAppUpdate()
         }
     }
 

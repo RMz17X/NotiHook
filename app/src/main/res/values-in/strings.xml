@@ -70,8 +70,16 @@
     <string name="about_title">Tentang</string>
     <string name="about_body">Aplikasi ini menangkap notifikasi dari aplikasi yang Anda pilih, menyimpan histori secara lokal, dan bisa meneruskan data ke API secara opsional.</string>
     <string name="about_features">Fitur utama: filter aplikasi, histori notifikasi, verifikasi izin background, dan auto-forward dengan User-Agent global.</string>
-    <string name="about_open_source">Proyek ini bersifat open source.</string>
+    <string name="about_open_source">Untuk mengunduh versi terbaru aplikasi, buka repository ini:</string>
     <string name="about_repository_url">https://github.com/rickicode/NotiHook</string>
+    <string name="update_dialog_title">Update v%1$s tersedia</string>
+    <string name="update_dialog_body">Versi NotiHook yang lebih baru tersedia untuk diunduh.</string>
+    <string name="update_release_notes_fallback">Catatan rilis tersedia di halaman GitHub Release terbaru.</string>
+    <string name="update_download">Unduh</string>
+    <string name="update_later">Nanti</string>
+    <string name="update_check_button">Cek Update</string>
+    <string name="update_no_update">Tidak ada update.</string>
+    <string name="update_check_failed">Gagal memeriksa update.</string>
 
     <string name="permission_toast_notification_required">Izinkan akses notifikasi terlebih dahulu</string>
 

@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -44,6 +46,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -92,6 +95,7 @@ import com.hijitoko.notihook.data.ForwardStatus
 import com.hijitoko.notihook.data.HttpMethod
 import com.hijitoko.notihook.data.NotificationRecordEntity
 import com.hijitoko.notihook.data.PayloadType
+import com.hijitoko.notihook.data.AppUpdateInfo
 import com.hijitoko.notihook.ui.AppUiItem
 import com.hijitoko.notihook.ui.MainViewModel
 import com.hijitoko.notihook.ui.theme.NotiHookTheme
@@ -163,6 +167,9 @@ private fun MainScreen(
     val background by viewModel.backgroundVerificationState.collectAsState()
     val appsRefreshing by viewModel.appsRefreshingState.collectAsState()
     val editingConfig by viewModel.editingConfigState.collectAsState()
+    val appUpdate by viewModel.appUpdateState.collectAsState()
+    val updateCheckInProgress by viewModel.updateCheckInProgressState.collectAsState()
+    val updateCheckToastMessage by viewModel.updateCheckToastMessageState.collectAsState()
     val hostActivity = context.findActivity()
     val interstitialController = remember(context) {
         InterstitialAdController(context.applicationContext)
@@ -225,6 +232,28 @@ private fun MainScreen(
         return
     }
 
+    if (appUpdate != null) {
+        AppUpdateDialog(
+            update = appUpdate!!,
+            onDismiss = viewModel::dismissAppUpdate,
+            onDownload = {
+                val targetUrl = appUpdate!!.downloadUrl.ifBlank { appUpdate!!.releaseUrl }
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                viewModel.dismissAppUpdate()
+            }
+        )
+    }
+
+    LaunchedEffect(updateCheckToastMessage) {
+        val message = updateCheckToastMessage ?: return@LaunchedEffect
+        val text = when (message) {
+            "APP_UPDATE_NONE" -> context.getString(R.string.update_no_update)
+            else -> context.getString(R.string.update_check_failed)
+        }
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        viewModel.consumeUpdateCheckToast()
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -279,7 +308,9 @@ private fun MainScreen(
                     userAgent = global.userAgent,
                     notificationAccessEnabled = background.notificationAccessEnabled,
                     batteryIgnored = background.batteryOptimizationIgnored,
+                    updateCheckInProgress = updateCheckInProgress,
                     onSave = viewModel::saveGlobalSettings,
+                    onCheckUpdate = viewModel::checkForAppUpdateManually,
                     onRefreshVerification = viewModel::refreshBackgroundVerification,
                     onOpenNotificationAccess = onOpenNotificationAccess,
                     onOpenBatteryOptimization = onOpenBatteryOptimization,
@@ -291,6 +322,46 @@ private fun MainScreen(
     LaunchedEffect(Unit) {
         viewModel.refreshBackgroundVerification()
     }
+}
+
+@Composable
+private fun AppUpdateDialog(
+    update: AppUpdateInfo,
+    onDismiss: () -> Unit,
+    onDownload: () -> Unit,
+) {
+    val releaseNotes = update.releaseNotes.ifBlank {
+        stringResource(R.string.update_release_notes_fallback)
+    }
+    val scrollState = rememberScrollState()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.update_dialog_title, update.versionName)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.update_dialog_body))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp)
+                        .verticalScroll(scrollState)
+                ) {
+                    Text(releaseNotes)
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDownload) {
+                Text(stringResource(R.string.update_download))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.update_later))
+            }
+        }
+    )
 }
 
 @Composable
@@ -733,7 +804,9 @@ private fun SettingsTab(
     userAgent: String,
     notificationAccessEnabled: Boolean,
     batteryIgnored: Boolean,
+    updateCheckInProgress: Boolean,
     onSave: (String) -> Unit,
+    onCheckUpdate: () -> Unit,
     onRefreshVerification: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
     onOpenBatteryOptimization: () -> Unit,
@@ -906,6 +979,20 @@ private fun SettingsTab(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary
                         )
+                        OutlinedButton(
+                            onClick = onCheckUpdate,
+                            enabled = !updateCheckInProgress,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (updateCheckInProgress) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Text(stringResource(R.string.update_check_button))
+                        }
                     }
                 }
             }
