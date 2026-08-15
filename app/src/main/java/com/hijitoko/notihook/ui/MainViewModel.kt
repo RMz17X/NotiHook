@@ -3,6 +3,7 @@ package com.hijitoko.notihook.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.hijitoko.notihook.data.AppConfigEntity
 import com.hijitoko.notihook.data.GlobalSettingsEntity
 import com.hijitoko.notihook.data.HttpMethod
 import com.hijitoko.notihook.data.InstalledAppItem
@@ -12,6 +13,7 @@ import com.hijitoko.notihook.data.NotificationRepository
 import com.hijitoko.notihook.data.PayloadType
 import com.hijitoko.notihook.data.AppUpdateInfo
 import com.hijitoko.notihook.forward.AdditionalValuesCodec
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class AppUiItem(
     val packageName: String,
@@ -36,6 +39,7 @@ data class PerAppConfigForm(
     val httpMethod: String,
     val payloadType: String,
     val additionalValuesEditor: String,
+    val expectedResponse: String = AppConfigEntity.DEFAULT_EXPECTED_RESPONSE,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -106,6 +110,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val existing = repository.getAppConfig(item.packageName)
             editingConfig.value = if (existing == null) {
+                val globalDefault = repository.getGlobalSettingsSync().defaultExpectedResponse
                 PerAppConfigForm(
                     packageName = item.packageName,
                     appName = item.appName,
@@ -114,7 +119,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     apiUrl = "",
                     httpMethod = HttpMethod.POST,
                     payloadType = PayloadType.FORM,
-                    additionalValuesEditor = "apikey=hijilabs"
+                    additionalValuesEditor = "",
+                    expectedResponse = globalDefault
                 )
             } else {
                 PerAppConfigForm(
@@ -125,7 +131,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     apiUrl = existing.apiUrl,
                     httpMethod = existing.httpMethod,
                     payloadType = existing.payloadType,
-                    additionalValuesEditor = mapToEditor(AdditionalValuesCodec.decode(existing.additionalValuesJson))
+                    additionalValuesEditor = mapToEditor(AdditionalValuesCodec.decode(existing.additionalValuesJson)),
+                    expectedResponse = existing.expectedResponse
                 )
             }
         }
@@ -151,7 +158,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 apiUrl = current.apiUrl,
                 httpMethod = current.httpMethod,
                 payloadType = current.payloadType,
-                additionalValues = editorToMap(current.additionalValuesEditor)
+                additionalValues = editorToMap(current.additionalValuesEditor),
+                expectedResponse = current.expectedResponse
             )
             editingConfig.value = null
         }
@@ -160,6 +168,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveGlobalSettings(userAgent: String) {
         viewModelScope.launch {
             repository.saveGlobalSettings(userAgent)
+        }
+    }
+
+    fun saveDefaultExpectedResponse(value: String) {
+        viewModelScope.launch {
+            val current = repository.getGlobalSettingsSync()
+            repository.saveGlobalSettings(userAgent = current.userAgent, defaultExpectedResponse = value)
+        }
+    }
+
+    fun resendNotification(record: NotificationRecordEntity) {
+        viewModelScope.launch {
+            // Reset to pending first so the history shows it is being re-sent,
+            // then enqueue a fresh forward attempt (replacing any old work).
+            repository.markForwardPending(record.id)
+            repository.enqueueForward(record.id, force = true)
         }
     }
 
@@ -202,7 +226,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!appsRefreshController.begin()) return
         viewModelScope.launch {
             try {
-                installedApps.value = repository.getInstalledApps()
+                installedApps.value = withContext(Dispatchers.IO) {
+                    repository.getInstalledApps()
+                }
             } finally {
                 appsRefreshController.end()
             }

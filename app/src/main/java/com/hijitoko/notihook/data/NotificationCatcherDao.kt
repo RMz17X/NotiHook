@@ -35,8 +35,30 @@ interface NotificationCatcherDao {
     )
     suspend fun updateForwardResult(id: Long, status: String, error: String, forwardedAt: Long)
 
+    @Query(
+        """
+        UPDATE notification_records
+        SET forwardStatus = :status,
+            forwardError = '',
+            forwardedAt = 0
+        WHERE id = :id
+        """
+    )
+    suspend fun resetForwardStatus(id: Long, status: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAppConfig(config: AppConfigEntity)
+
+    @Query(
+        """
+        UPDATE app_configs
+        SET enabled = :enabled,
+            appName = :appName,
+            forwardEnabled = :forwardEnabled
+        WHERE packageName = :packageName
+        """
+    )
+    suspend fun updateEnabledState(packageName: String, appName: String, enabled: Boolean, forwardEnabled: Boolean)
 
     @Query("SELECT * FROM app_configs")
     fun observeAppConfigs(): Flow<List<AppConfigEntity>>

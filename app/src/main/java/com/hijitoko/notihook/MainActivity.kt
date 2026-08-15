@@ -91,11 +91,12 @@ import com.google.android.gms.ads.MobileAds
 import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.interstitial.InterstitialAd
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
+import com.hijitoko.notihook.data.AppConfigEntity
+import com.hijitoko.notihook.data.AppUpdateInfo
 import com.hijitoko.notihook.data.ForwardStatus
 import com.hijitoko.notihook.data.HttpMethod
 import com.hijitoko.notihook.data.NotificationRecordEntity
 import com.hijitoko.notihook.data.PayloadType
-import com.hijitoko.notihook.data.AppUpdateInfo
 import com.hijitoko.notihook.ui.AppUiItem
 import com.hijitoko.notihook.ui.MainViewModel
 import com.hijitoko.notihook.ui.theme.NotiHookTheme
@@ -179,25 +180,27 @@ private fun MainScreen(
         interstitialController.preload()
     }
 
-    if (editingConfig != null) {
+    val editing = editingConfig
+    if (editing != null) {
         BackHandler(onBack = viewModel::closePerAppConfig)
-        val currentItem = appItems.firstOrNull { it.packageName == editingConfig!!.packageName }
-        LaunchedEffect(editingConfig!!.packageName, hostActivity) {
+        val currentItem = appItems.firstOrNull { it.packageName == editing.packageName }
+        LaunchedEffect(editing.packageName, hostActivity) {
             if (hostActivity == null) return@LaunchedEffect
 
             delay(3_000)
             interstitialController.showIfAvailable(hostActivity)
         }
         PerAppConfigScreen(
-            packageName = editingConfig!!.packageName,
-            appName = editingConfig!!.appName,
-            notificationCatchEnabled = editingConfig!!.notificationCatchEnabled,
-            forwardEnabled = editingConfig!!.forwardEnabled,
+            packageName = editing.packageName,
+            appName = editing.appName,
+            notificationCatchEnabled = editing.notificationCatchEnabled,
+            forwardEnabled = editing.forwardEnabled,
             notificationAccessEnabled = background.notificationAccessEnabled,
-            apiUrl = editingConfig!!.apiUrl,
-            httpMethod = editingConfig!!.httpMethod,
-            payloadType = editingConfig!!.payloadType,
-            additionalValues = editingConfig!!.additionalValuesEditor,
+            apiUrl = editing.apiUrl,
+            httpMethod = editing.httpMethod,
+            payloadType = editing.payloadType,
+            additionalValues = editing.additionalValuesEditor,
+            expectedResponse = editing.expectedResponse,
             onUpdate = { forwardEnabled, apiUrl, httpMethod, payloadType, additionalValues ->
                 viewModel.updateEditingConfig {
                     it.copy(
@@ -208,6 +211,9 @@ private fun MainScreen(
                         additionalValuesEditor = additionalValues,
                     )
                 }
+            },
+            onExpectedResponseChange = { value ->
+                viewModel.updateEditingConfig { it.copy(expectedResponse = value) }
             },
             onToggleNotificationCatch = { enabled ->
                 viewModel.updateEditingConfig {
@@ -232,12 +238,13 @@ private fun MainScreen(
         return
     }
 
-    if (appUpdate != null) {
+    val update = appUpdate
+    if (update != null) {
         AppUpdateDialog(
-            update = appUpdate!!,
+            update = update,
             onDismiss = viewModel::dismissAppUpdate,
             onDownload = {
-                val targetUrl = appUpdate!!.downloadUrl.ifBlank { appUpdate!!.releaseUrl }
+                val targetUrl = update.downloadUrl.ifBlank { update.releaseUrl }
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
                 viewModel.dismissAppUpdate()
             }
@@ -303,13 +310,21 @@ private fun MainScreen(
                     onOpenConfig = viewModel::openPerAppConfig,
                 )
 
-                1 -> HistoriesTab(histories = histories)
+                1 -> HistoriesTab(
+                    histories = histories,
+                    onResend = { record ->
+                        Toast.makeText(context, R.string.history_resend_toast, Toast.LENGTH_SHORT).show()
+                        viewModel.resendNotification(record)
+                    },
+                )
                 else -> SettingsTab(
                     userAgent = global.userAgent,
+                    defaultExpectedResponse = global.defaultExpectedResponse,
                     notificationAccessEnabled = background.notificationAccessEnabled,
                     batteryIgnored = background.batteryOptimizationIgnored,
                     updateCheckInProgress = updateCheckInProgress,
                     onSave = viewModel::saveGlobalSettings,
+                    onSaveDefaultExpectedResponse = viewModel::saveDefaultExpectedResponse,
                     onCheckUpdate = viewModel::checkForAppUpdateManually,
                     onRefreshVerification = viewModel::refreshBackgroundVerification,
                     onOpenNotificationAccess = onOpenNotificationAccess,
@@ -317,10 +332,6 @@ private fun MainScreen(
                 )
             }
         }
-    }
-
-    LaunchedEffect(Unit) {
-        viewModel.refreshBackgroundVerification()
     }
 }
 
@@ -712,7 +723,10 @@ private fun AppListIcon(packageName: String, appName: String) {
 }
 
 @Composable
-private fun HistoriesTab(histories: List<NotificationRecordEntity>) {
+private fun HistoriesTab(
+    histories: List<NotificationRecordEntity>,
+    onResend: (NotificationRecordEntity) -> Unit,
+) {
     var selected by remember { mutableStateOf<NotificationRecordEntity?>(null) }
 
     Column(
@@ -760,9 +774,14 @@ private fun HistoriesTab(histories: List<NotificationRecordEntity>) {
                         Text(item.text.ifBlank { item.bigText }, maxLines = 2)
                         Spacer(Modifier.height(6.dp))
                         Text("${item.appName} • ${formatDate(item.postedAt)}", style = MaterialTheme.typography.bodySmall)
-                        Text(stringResource(R.string.history_status_forward, item.forwardStatus), style = MaterialTheme.typography.bodySmall)
-                        if (item.forwardStatus == ForwardStatus.FAILED && item.forwardError.isNotBlank()) {
+                        Text(stringResource(R.string.history_status_forward, forwardStatusLabel(item.forwardStatus)), style = MaterialTheme.typography.bodySmall)
+                        if ((item.forwardStatus == ForwardStatus.FAILED || item.forwardStatus == ForwardStatus.RETRYING) && item.forwardError.isNotBlank()) {
                             Text(stringResource(R.string.history_error, item.forwardError), style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (item.forwardStatus == ForwardStatus.FAILED) {
+                            TextButton(onClick = { onResend(item) }) {
+                                Text(stringResource(R.string.history_resend))
+                            }
                         }
                     }
                 }
@@ -775,24 +794,48 @@ private fun HistoriesTab(histories: List<NotificationRecordEntity>) {
         )
     }
 
-    if (selected != null) {
+    val selectedItem = selected
+    if (selectedItem != null) {
         AlertDialog(
             onDismissRequest = { selected = null },
             title = { Text(stringResource(R.string.history_detail_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(R.string.field_title, selected!!.title))
-                    Text(stringResource(R.string.field_text, selected!!.text))
-                    Text(stringResource(R.string.field_bigtext, selected!!.bigText))
-                    Text(stringResource(R.string.field_subtext, selected!!.subText))
-                    Text(stringResource(R.string.field_infotext, selected!!.infoText))
-                    Text(stringResource(R.string.field_name, selected!!.appName))
-                    Text(stringResource(R.string.field_pkg, selected!!.packageName))
+                    Text(stringResource(R.string.field_title, selectedItem.title))
+                    Text(stringResource(R.string.field_text, selectedItem.text))
+                    Text(stringResource(R.string.field_bigtext, selectedItem.bigText))
+                    Text(stringResource(R.string.field_subtext, selectedItem.subText))
+                    Text(stringResource(R.string.field_infotext, selectedItem.infoText))
+                    Text(stringResource(R.string.field_name, selectedItem.appName))
+                    Text(stringResource(R.string.field_pkg, selectedItem.packageName))
+                    if (selectedItem.forwardStatus == ForwardStatus.FAILED && selectedItem.forwardError.isNotBlank()) {
+                        Text(
+                            stringResource(R.string.history_error, selectedItem.forwardError),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { selected = null }) {
-                    Text(stringResource(R.string.close))
+                if (selectedItem.forwardStatus == ForwardStatus.FAILED) {
+                    TextButton(onClick = {
+                        onResend(selectedItem)
+                        selected = null
+                    }) {
+                        Text(stringResource(R.string.history_resend))
+                    }
+                } else {
+                    TextButton(onClick = { selected = null }) {
+                        Text(stringResource(R.string.close))
+                    }
+                }
+            },
+            dismissButton = {
+                if (selectedItem.forwardStatus == ForwardStatus.FAILED) {
+                    TextButton(onClick = { selected = null }) {
+                        Text(stringResource(R.string.close))
+                    }
                 }
             }
         )
@@ -800,12 +843,26 @@ private fun HistoriesTab(histories: List<NotificationRecordEntity>) {
 }
 
 @Composable
+private fun forwardStatusLabel(status: String): String {
+    val context = LocalContext.current
+    return when (status) {
+        ForwardStatus.SUCCESS -> context.getString(R.string.history_status_success)
+        ForwardStatus.FAILED -> context.getString(R.string.history_status_failed)
+        ForwardStatus.SKIPPED -> context.getString(R.string.history_status_skipped)
+        ForwardStatus.RETRYING -> context.getString(R.string.history_status_retrying)
+        else -> context.getString(R.string.history_status_pending)
+    }
+}
+
+@Composable
 private fun SettingsTab(
     userAgent: String,
+    defaultExpectedResponse: String,
     notificationAccessEnabled: Boolean,
     batteryIgnored: Boolean,
     updateCheckInProgress: Boolean,
     onSave: (String) -> Unit,
+    onSaveDefaultExpectedResponse: (String) -> Unit,
     onCheckUpdate: () -> Unit,
     onRefreshVerification: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
@@ -820,6 +877,7 @@ private fun SettingsTab(
     val repositoryUrl = stringResource(R.string.about_repository_url)
     val allReady = notificationAccessEnabled && batteryIgnored
     var ua by rememberSaveable(userAgent) { mutableStateOf(userAgent) }
+    var localDefaultExpectedResponse by rememberSaveable(defaultExpectedResponse) { mutableStateOf(defaultExpectedResponse) }
 
     Column(
         modifier = Modifier
@@ -935,6 +993,25 @@ private fun SettingsTab(
                         )
                         Button(onClick = { onSave(ua) }, modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.save_forward_settings))
+                        }
+                    }
+                }
+            }
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text(stringResource(R.string.settings_default_response_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            stringResource(R.string.settings_default_response_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        ExpectedResponseSelector(
+                            selected = localDefaultExpectedResponse,
+                            onSelect = { localDefaultExpectedResponse = it }
+                        )
+                        Button(onClick = { onSaveDefaultExpectedResponse(localDefaultExpectedResponse) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.save_default_response))
                         }
                     }
                 }
@@ -1148,7 +1225,9 @@ private fun PerAppConfigScreen(
     httpMethod: String,
     payloadType: String,
     additionalValues: String,
+    expectedResponse: String,
     onUpdate: (forwardEnabled: Boolean, apiUrl: String, httpMethod: String, payloadType: String, additionalValues: String) -> Unit,
+    onExpectedResponseChange: (String) -> Unit,
     onToggleNotificationCatch: (Boolean) -> Unit,
     onToggleForward: (Boolean) -> Unit,
     onDismiss: () -> Unit,
@@ -1160,6 +1239,7 @@ private fun PerAppConfigScreen(
     var localMethod by rememberSaveable(httpMethod) { mutableStateOf(httpMethod) }
     var localPayloadType by rememberSaveable(payloadType) { mutableStateOf(payloadType) }
     var localAdditionalValues by rememberSaveable(additionalValues) { mutableStateOf(additionalValues) }
+    var localExpectedResponse by rememberSaveable(expectedResponse) { mutableStateOf(expectedResponse) }
 
     Scaffold(
         topBar = {
@@ -1393,6 +1473,22 @@ private fun PerAppConfigScreen(
                                     )
                                 }
                             }
+                            DialogSection(title = stringResource(R.string.expected_response_section)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        stringResource(R.string.expected_response_body),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    ExpectedResponseSelector(
+                                        selected = localExpectedResponse,
+                                        onSelect = { value ->
+                                            localExpectedResponse = value
+                                            onExpectedResponseChange(value)
+                                        }
+                                    )
+                                }
+                            }
                             DialogSection(title = stringResource(R.string.additional_values)) {
                                 OutlinedTextField(
                                     value = localAdditionalValues,
@@ -1499,6 +1595,8 @@ private class InterstitialAdController(
     }
 
     fun showIfAvailable(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
+
         val ad = interstitialAd
         if (ad == null) {
             preload()
@@ -1563,6 +1661,74 @@ private fun DialogSection(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         content()
+    }
+}
+
+@Composable
+private fun ExpectedResponseSelector(
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    val isCustom = selected != AppConfigEntity.MODE_HTTP_200 && selected != AppConfigEntity.MODE_STATUS_SUCCESS
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SelectorButton(
+                label = "200",
+                selected = selected == AppConfigEntity.MODE_HTTP_200,
+                onClick = { onSelect(AppConfigEntity.MODE_HTTP_200) },
+                modifier = Modifier.weight(1f)
+            )
+            SelectorButton(
+                label = "success",
+                selected = selected == AppConfigEntity.MODE_STATUS_SUCCESS,
+                onClick = { onSelect(AppConfigEntity.MODE_STATUS_SUCCESS) },
+                modifier = Modifier.weight(1f)
+            )
+            SelectorButton(
+                label = stringResource(R.string.expected_response_custom),
+                selected = isCustom,
+                onClick = { if (!isCustom) onSelect(AppConfigEntity.DEFAULT_EXPECTED_RESPONSE) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        if (isCustom) {
+            OutlinedTextField(
+                value = selected,
+                onValueChange = onSelect,
+                label = { Text(stringResource(R.string.expected_response_custom_label)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                supportingText = {
+                    Text(stringResource(R.string.expected_response_custom_hint))
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectorButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier,
+        colors = if (selected) {
+            androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer
+            )
+        } else {
+            androidx.compose.material3.ButtonDefaults.outlinedButtonColors()
+        }
+    ) {
+        Text(label)
     }
 }
 

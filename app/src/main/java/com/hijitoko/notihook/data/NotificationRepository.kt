@@ -48,42 +48,67 @@ class NotificationRepository(private val context: Context) {
 
     fun observeGlobalSettings(): Flow<GlobalSettingsEntity> {
         return dao.observeGlobalSettings().map { value ->
-            when {
-                value == null -> GlobalSettingsEntity()
-                value.userAgent.isBlank() -> value.copy(userAgent = GlobalSettingsEntity.DEFAULT_USER_AGENT)
-                else -> value
+            if (value == null) {
+                GlobalSettingsEntity()
+            } else {
+                value.copy(
+                    userAgent = value.userAgent.ifBlank { GlobalSettingsEntity.DEFAULT_USER_AGENT },
+                    defaultExpectedResponse = value.defaultExpectedResponse.ifBlank {
+                        AppConfigEntity.DEFAULT_EXPECTED_RESPONSE
+                    }
+                )
             }
         }
     }
 
     fun observeAppConfigs(): Flow<List<AppConfigEntity>> = dao.observeAppConfigs()
 
-    suspend fun saveGlobalSettings(userAgent: String) {
+    /**
+     * Saves the global settings, preserving whichever field was not provided.
+     * A blank [defaultExpectedResponse] is normalized back to the default.
+     */
+    suspend fun saveGlobalSettings(userAgent: String, defaultExpectedResponse: String? = null) {
+        val current = dao.getGlobalSettings()
+        val resolvedDefault = (defaultExpectedResponse ?: current?.defaultExpectedResponse)
+            ?.trim()
+            ?.ifBlank { null }
+            ?: AppConfigEntity.DEFAULT_EXPECTED_RESPONSE
         dao.upsertGlobalSettings(
             GlobalSettingsEntity(
-                userAgent = userAgent.trim().ifBlank { GlobalSettingsEntity.DEFAULT_USER_AGENT }
+                userAgent = userAgent.trim().ifBlank { GlobalSettingsEntity.DEFAULT_USER_AGENT },
+                defaultExpectedResponse = resolvedDefault
             )
         )
     }
 
     suspend fun setAppEnabled(packageName: String, appName: String, enabled: Boolean) {
         val existing = dao.getAppConfig(packageName)
-        val updated = if (existing == null) {
-            AppConfigEntity(
+        if (existing == null) {
+            // Seed new configs from the global expected response default so a
+            // value set once in Settings applies to every newly configured app.
+            val globalDefault = dao.getGlobalSettings()?.defaultExpectedResponse
+                ?.trim()
+                ?.ifBlank { null }
+                ?: AppConfigEntity.DEFAULT_EXPECTED_RESPONSE
+            dao.upsertAppConfig(
+                AppConfigEntity(
+                    packageName = packageName,
+                    appName = appName,
+                    enabled = enabled,
+                    forwardEnabled = false,
+                    expectedResponse = globalDefault
+                )
+            )
+        } else {
+            // Update only the toggle-related columns so a concurrent
+            // savePerAppForwardConfig() can never be overwritten by a stale copy.
+            dao.updateEnabledState(
                 packageName = packageName,
                 appName = appName,
                 enabled = enabled,
-                forwardEnabled = false,
-                additionalValuesJson = AdditionalValuesCodec.encode(mapOf("apikey" to "hijilabs"))
-            )
-        } else {
-            existing.copy(
-                enabled = enabled,
-                forwardEnabled = if (enabled) existing.forwardEnabled else false,
-                appName = appName
+                forwardEnabled = if (enabled) existing.forwardEnabled else false
             )
         }
-        dao.upsertAppConfig(updated)
     }
 
     suspend fun savePerAppForwardConfig(
@@ -93,7 +118,8 @@ class NotificationRepository(private val context: Context) {
         apiUrl: String,
         httpMethod: String,
         payloadType: String,
-        additionalValues: Map<String, String>
+        additionalValues: Map<String, String>,
+        expectedResponse: String
     ) {
         val existing = dao.getAppConfig(packageName)
         val mergedEnabled = existing?.enabled ?: false
@@ -105,7 +131,8 @@ class NotificationRepository(private val context: Context) {
             apiUrl = apiUrl.trim(),
             httpMethod = httpMethod,
             payloadType = payloadType,
-            additionalValuesJson = AdditionalValuesCodec.encode(additionalValues)
+            additionalValuesJson = AdditionalValuesCodec.encode(additionalValues),
+            expectedResponse = expectedResponse.trim().ifBlank { AppConfigEntity.DEFAULT_EXPECTED_RESPONSE }
         )
         dao.upsertAppConfig(config)
     }
@@ -155,13 +182,19 @@ class NotificationRepository(private val context: Context) {
         dao.updateForwardResult(id, status, error, forwardedAt)
     }
 
+    /** Resets a record back to the pending state so it can be forwarded again (manual resend). */
+    suspend fun markForwardPending(id: Long) {
+        dao.resetForwardStatus(id, ForwardStatus.NOT_SENT)
+    }
+
     suspend fun getGlobalSettingsSync(): GlobalSettingsEntity {
         val value = dao.getGlobalSettings() ?: return GlobalSettingsEntity()
-        return if (value.userAgent.isBlank()) {
-            value.copy(userAgent = GlobalSettingsEntity.DEFAULT_USER_AGENT)
-        } else {
-            value
-        }
+        return value.copy(
+            userAgent = value.userAgent.ifBlank { GlobalSettingsEntity.DEFAULT_USER_AGENT },
+            defaultExpectedResponse = value.defaultExpectedResponse.ifBlank {
+                AppConfigEntity.DEFAULT_EXPECTED_RESPONSE
+            }
+        )
     }
 
     fun getInstalledApps(): List<InstalledAppItem> {
@@ -249,7 +282,12 @@ class NotificationRepository(private val context: Context) {
         }
     }
 
-    private fun enqueueForward(notificationId: Long) {
+    /**
+     * Enqueues the forward work for a notification. With [force] = true the
+     * work is replaced (cancelling any in-flight retry) so a manual resend
+     * always starts a fresh attempt.
+     */
+    fun enqueueForward(notificationId: Long, force: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<ForwardNotificationWorker>()
             .setConstraints(
                 Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -264,7 +302,7 @@ class NotificationRepository(private val context: Context) {
 
         WorkManager.getInstance(context).enqueueUniqueWork(
             "forward_notification_$notificationId",
-            ExistingWorkPolicy.KEEP,
+            if (force) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
             request
         )
     }
@@ -289,20 +327,35 @@ class NotificationRepository(private val context: Context) {
         private const val PUBLIC_REPO_URL = "https://github.com/rickicode/NotiHook"
         private const val LATEST_RELEASE_URL = "https://api.github.com/repos/rickicode/NotiHook/releases/latest"
 
+        /**
+         * Compares two version strings like "1.10.0" or "1.2-rc1".
+         * Numeric segments are compared numerically, and a missing segment
+         * sorts below a numeric segment but above a pre-release suffix
+         * (so "1.0" < "1.0.1" and "1.0-rc1" < "1.0").
+         */
         private fun compareVersions(left: String, right: String): Int {
             val leftParts = left.removePrefix("v").split('.', '-', '_')
             val rightParts = right.removePrefix("v").split('.', '-', '_')
             val maxSize = maxOf(leftParts.size, rightParts.size)
 
             for (index in 0 until maxSize) {
-                val leftPart = leftParts.getOrNull(index).orEmpty()
-                val rightPart = rightParts.getOrNull(index).orEmpty()
-                val numericCompare = leftPart.toIntOrNull()?.compareTo(rightPart.toIntOrNull() ?: 0)
+                val leftPart = leftParts.getOrNull(index)
+                val rightPart = rightParts.getOrNull(index)
 
                 val result = when {
-                    numericCompare != null -> numericCompare
-                    leftPart == rightPart -> 0
-                    else -> leftPart.compareTo(rightPart)
+                    leftPart == null -> if (rightPart?.toIntOrNull() != null) -1 else 1
+                    rightPart == null -> if (leftPart.toIntOrNull() != null) 1 else -1
+                    else -> {
+                        val leftNum = leftPart.toIntOrNull()
+                        val rightNum = rightPart.toIntOrNull()
+                        when {
+                            leftNum != null && rightNum != null -> leftNum.compareTo(rightNum)
+                            leftNum != null -> 1
+                            rightNum != null -> -1
+                            leftPart == rightPart -> 0
+                            else -> leftPart.compareTo(rightPart)
+                        }
+                    }
                 }
 
                 if (result != 0) return result

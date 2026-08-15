@@ -2,6 +2,7 @@ package com.hijitoko.notihook.worker
 
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.hijitoko.notihook.data.AppConfigEntity
 import com.hijitoko.notihook.data.ForwardStatus
 import com.hijitoko.notihook.data.GlobalSettingsEntity
 import com.hijitoko.notihook.data.HttpMethod
@@ -15,6 +16,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import java.io.IOException
 
 class ForwardNotificationWorker(
@@ -60,30 +62,77 @@ class ForwardNotificationWorker(
                     userAgent = global.userAgent
                 ).toRequest()
             ).execute()
-            if (response.isSuccessful) {
-                repository.updateForwardResult(record.id, ForwardStatus.SUCCESS, "", now())
-                Result.success()
-            } else {
-                val error = "HTTP ${response.code}"
-                if (response.code >= 500) {
-                    Result.retry()
+            response.use {
+                val body = response.body?.string().orEmpty()
+                if (responseMatches(appConfig.expectedResponse, response.code, body)) {
+                    repository.updateForwardResult(record.id, ForwardStatus.SUCCESS, "", now())
+                    Result.success()
                 } else {
-                    repository.updateForwardResult(record.id, ForwardStatus.FAILED, error, now())
-                    Result.failure()
+                    val error = "HTTP ${response.code}: response does not match expected '${appConfig.expectedResponse}'"
+                    if (response.code >= 500 && !isLastAttempt()) {
+                        repository.updateForwardResult(record.id, ForwardStatus.RETRYING, error, 0L)
+                        Result.retry()
+                    } else {
+                        repository.updateForwardResult(record.id, ForwardStatus.FAILED, error, 0L)
+                        Result.failure()
+                    }
                 }
             }
-        } catch (_: IOException) {
-            Result.retry()
+        } catch (e: IOException) {
+            if (isLastAttempt()) {
+                repository.updateForwardResult(record.id, ForwardStatus.FAILED, e.message ?: "Network error", 0L)
+                Result.failure()
+            } else {
+                repository.updateForwardResult(record.id, ForwardStatus.RETRYING, e.message ?: "Network error", 0L)
+                Result.retry()
+            }
         } catch (e: Exception) {
-            repository.updateForwardResult(record.id, ForwardStatus.FAILED, e.message ?: "Unknown error", now())
+            repository.updateForwardResult(record.id, ForwardStatus.FAILED, e.message ?: "Unknown error", 0L)
             Result.failure()
         }
     }
+
+    /**
+     * WorkManager 2.10 does not impose a retry limit on its own, so enforce
+     * one here: once the record has been attempted [MAX_FORWARD_ATTEMPTS]
+     * times we mark it FAILED instead of returning [Result.retry] (which would
+     * otherwise keep retrying forever and leave the record stuck in NOT_SENT).
+     */
+    private fun isLastAttempt(): Boolean = runAttemptCount >= MAX_FORWARD_ATTEMPTS - 1
 
     private fun now(): Long = System.currentTimeMillis()
 
     companion object {
         const val KEY_NOTIFICATION_ID = "notification_id"
+
+        /**
+         * Decides whether a forward response counts as successful according to the
+         * per-app expected response setting:
+         *  - [AppConfigEntity.MODE_HTTP_200]: HTTP status code must be exactly 200.
+         *  - [AppConfigEntity.MODE_STATUS_SUCCESS] or any custom value (e.g. "DONE"):
+         *    the response body must report that status (JSON `status` field or,
+         *    as a fallback, the raw body containing the value).
+         * A blank setting falls back to accepting any 2xx response.
+         */
+        internal fun responseMatches(expectedResponse: String, code: Int, body: String): Boolean {
+            return when {
+                expectedResponse == AppConfigEntity.MODE_HTTP_200 -> code == 200
+                expectedResponse.isBlank() -> code in 200..299
+                else -> bodyContainsStatus(body, expectedResponse)
+            }
+        }
+
+        internal fun bodyContainsStatus(body: String, expected: String): Boolean {
+            if (body.isBlank() || expected.isBlank()) return false
+            return try {
+                val json = JSONObject(body)
+                val status = json.optString("status")
+                status.equals(expected, ignoreCase = true) ||
+                    (status.isBlank() && body.contains(expected, ignoreCase = true))
+            } catch (_: Exception) {
+                body.contains(expected, ignoreCase = true)
+            }
+        }
 
         internal fun resolveUserAgent(userAgent: String): String {
             return userAgent.trim().ifBlank { GlobalSettingsEntity.DEFAULT_USER_AGENT }
@@ -133,6 +182,9 @@ class ForwardNotificationWorker(
         }
 
         private const val JSON_MEDIA_TYPE = "application/json; charset=utf-8"
+
+        /** Maximum number of forwarding attempts (initial run + retries) before the record is marked FAILED. */
+        private const val MAX_FORWARD_ATTEMPTS = 3
     }
 }
 

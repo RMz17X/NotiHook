@@ -35,7 +35,14 @@
     <string name="histories_body">Shows notifications from apps that are currently enabled.</string>
     <string name="history_no_title">(No Title)</string>
     <string name="history_status_forward">Forward status: %1$s</string>
+    <string name="history_status_pending">Pending</string>
+    <string name="history_status_retrying">Retrying…</string>
+    <string name="history_status_success">Success</string>
+    <string name="history_status_failed">Failed</string>
+    <string name="history_status_skipped">Skipped</string>
     <string name="history_error">Error: %1$s</string>
+    <string name="history_resend">Resend</string>
+    <string name="history_resend_toast">Resending notification…</string>
     <string name="history_detail_title">Notification Details</string>
     <string name="field_title">title: %1$s</string>
     <string name="field_text">text: %1$s</string>
@@ -105,6 +112,14 @@
     <string name="key_value_per_line">key=value per line</string>
     <string name="additional_values_example">Example: apikey=hijilabs</string>
     <string name="app_settings_api_save">Save API Settings</string>
+    <string name="expected_response_section">Expected Response</string>
+    <string name="expected_response_body">Forward is only marked successful when the API response matches the selected criteria.</string>
+    <string name="expected_response_custom">Custom</string>
+    <string name="expected_response_custom_label">Custom status value</string>
+    <string name="expected_response_custom_hint">Example: DONE</string>
+    <string name="settings_default_response_title">Default Expected Response</string>
+    <string name="settings_default_response_body">Default response expected for newly configured apps. Can be overridden per app.</string>
+    <string name="save_default_response">Save Default</string>
     <string name="cancel">Cancel</string>
 
     <string name="validation_api_url_required">API URL is required</string>

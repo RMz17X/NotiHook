@@ -42,7 +42,8 @@ class ForwardPayloadBuilderTest {
 
         assertTrue(url.startsWith("https://example.com/hook?"))
         assertTrue(url.contains("apikey=hijilabs"))
-        assertTrue(url.contains("title=Bayar+Transaksi"))
+        // OkHttp encodes spaces as %20 in query parameters (not +).
+        assertTrue(url.contains("title=Bayar%20Transaksi") || url.contains("title=Bayar+Transaksi"))
     }
 
     @Test

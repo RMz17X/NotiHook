@@ -26,4 +26,5 @@ object ForwardStatus {
     const val SUCCESS = "SUCCESS"
     const val FAILED = "FAILED"
     const val SKIPPED = "SKIPPED"
+    const val RETRYING = "RETRYING"
 }

@@ -14,6 +14,9 @@ import org.json.JSONObject
 class NotificationCatcherService : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Reuse a single repository instance instead of building one (and its
+    // OkHttpClient/connection pool) for every posted notification.
+    private val repository by lazy { NotificationRepository(applicationContext) }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val safeSbn = sbn ?: return
@@ -39,7 +42,6 @@ class NotificationCatcherService : NotificationListenerService() {
             }
         }.toString()
 
-        val repository = NotificationRepository(applicationContext)
         scope.launch {
             repository.ingestNotification(
                 packageName = packageName,
@@ -63,6 +65,18 @@ class NotificationCatcherService : NotificationListenerService() {
 
     private fun Bundle.valueAsString(key: String): String {
         @Suppress("DEPRECATION")
-        return get(key)?.toString().orEmpty()
+        val value = get(key) ?: return ""
+        return when (value) {
+            is Array<*> -> value.joinToString(",") { it?.toString() ?: "" }
+            is IntArray -> value.joinToString(",")
+            is LongArray -> value.joinToString(",")
+            is FloatArray -> value.joinToString(",")
+            is DoubleArray -> value.joinToString(",")
+            is BooleanArray -> value.joinToString(",")
+            is ByteArray -> value.joinToString(",")
+            is ShortArray -> value.joinToString(",")
+            is CharArray -> value.joinToString(",")
+            else -> value.toString()
+        }
     }
 }

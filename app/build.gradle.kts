@@ -152,6 +152,9 @@ dependencies {
     implementation(libs.google.play.services.ads)
     ksp(libs.androidx.room.compiler)
     testImplementation(libs.junit)
+    // Real org.json classes for local unit tests (the android.jar stubs throw
+    // "not mocked" when JSONObject/JSONArray are used on the JVM).
+    testImplementation(libs.org.json)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

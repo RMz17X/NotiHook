@@ -28,7 +28,11 @@ object BackgroundVerifier {
         ).orEmpty()
 
         val component = ComponentName(context, NotificationCatcherService::class.java)
-        return enabledListeners.contains(component.flattenToString())
+        val ownComponent = component.flattenToString()
+        // The setting is a colon-separated list of component names; compare
+        // exact entries instead of using contains() to avoid false positives
+        // when one component name is a substring of another.
+        return enabledListeners.split(":").any { it == ownComponent }
     }
 
     private fun isBatteryOptimizationIgnored(context: Context): Boolean {

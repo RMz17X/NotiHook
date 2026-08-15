@@ -1,5 +1,6 @@
 package com.hijitoko.notihook.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -12,8 +13,21 @@ data class AppConfigEntity(
     val apiUrl: String = "",
     val httpMethod: String = HttpMethod.POST,
     val payloadType: String = PayloadType.FORM,
-    val additionalValuesJson: String = "{}"
-)
+    val additionalValuesJson: String = "{}",
+    @ColumnInfo(defaultValue = DEFAULT_EXPECTED_RESPONSE)
+    val expectedResponse: String = DEFAULT_EXPECTED_RESPONSE
+) {
+    companion object {
+        /** Expected response used when validating a forward; a custom value by default. */
+        const val DEFAULT_EXPECTED_RESPONSE = "DONE"
+
+        /** Forward is successful only when the API returns HTTP 200. */
+        const val MODE_HTTP_200 = "200"
+
+        /** Forward is successful only when the response body reports status "success". */
+        const val MODE_STATUS_SUCCESS = "SUCCESS"
+    }
+}
 
 object HttpMethod {
     const val GET = "GET"
