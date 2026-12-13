@@ -78,7 +78,7 @@
     <string name="about_body">This app captures notifications from apps you choose, stores local history, and can optionally forward the data to an API.</string>
     <string name="about_features">Main features: app filtering, notification histories, background permission verification, and auto-forward with a global User-Agent.</string>
     <string name="about_open_source">To download the latest app version, visit this repository:</string>
-    <string name="about_repository_url">https://github.com/rickicode/NotiHook</string>
+    <string name="about_repository_url">https://github.com/RMz17X/NotiHook-Private</string>
     <string name="update_dialog_title">Update v%1$s available</string>
     <string name="update_dialog_body">A newer version of NotiHook is available to download.</string>
     <string name="update_release_notes_fallback">Release notes are available on the latest GitHub release page.</string>
@@ -126,4 +126,5 @@
     <string name="validation_api_url_invalid">API URL must be valid and start with http:// or https://</string>
     <string name="validation_additional_value_format">Additional value on line %1$d must use key=value format</string>
     <string name="validation_additional_value_key">Additional value key on line %1$d cannot be empty</string>
+    <string name="validation_additional_value_reserved">"%1$s" is filled in by the notification itself and cannot be used as an additional value</string>
 </resources>

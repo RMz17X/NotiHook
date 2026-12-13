@@ -2,6 +2,27 @@
 
 Semua perubahan penting untuk proyek ini akan dicatat di file ini.
 
+## Unreleased
+
+### Bugfixes
+
+- Ganti package aplikasi dari `com.hijitoko.notihook` menjadi `com.hijilabs.notihook` (v1.0.2 diblokir Play Protect karena package lama).
+- Cegah notifikasi yang sama tercatat dan diteruskan dua kali saat sistem mengirim ulang pembaruan notifikasi (progress, aksi, metadata) atau saat listener diikat ulang.
+- Jangan hapus riwayat notifikasi yang masih menunggu pengiriman, dan potong riwayat berdasarkan urutan insert (`id`) bukan `postedAt` supaya baris lama tidak langsung terhapus.
+- Jaga agar status forward tidak menggantung di "pending" tanpa aksi: notifikasi yang tidak diteruskan ditandai sebagai dilewati, dan tombol "Kirim Ulang" kini tersedia untuk status gagal, tertunda, maupun dilewati.
+- Tulis konfigurasi aplikasi (status catch dan endpoint API) dalam satu transaksi database supaya toggling dan penyimpanan endpoint tidak saling menimpa.
+- Pastikan forward tetap berjalan saat listener notifikasi dimatikan: penyimpanan dan penjadwalan pengiriman tidak lagi terputus di tengah jalan.
+- Tangani kegagalan ingest notifikasi tanpa membuat proses aplikasi berhenti.
+- Gunakan satu koneksi HTTP bersama untuk seluruh pengiriman forwarding (sebelumnya koneksi baru dibuat untuk setiap notifikasi).
+- Abaikan nilai tambahan yang rusak formatnya alih-alih membatalkan pengiriman notifikasi.
+- Laporkan notifikasi yang sudah terhapus dari riwayat sebagai selesai, bukan gagal tanpa jejak.
+- Perbarui alamat repositori dan cek update ke `RMz17X/NotiHook-Private` (alamat lama sudah tidak ada).
+- Jangan tandai forward sebagai berhasil kalau endpoint membalas dengan status di luar 2xx, dan terima respons "204 No Content" (endpoint webhook yang tidak mengirim body).
+- Perbaiki deteksi status respons ketika body memakai `{"status": null}` agar nilai yang dikonfigurasi tetap dicari di body.
+- Tolak additional value dengan nama field notifikasi (`title`, `text`, `pkg`, dan sejenisnya) saat menyimpan konfigurasi, karena nilainya selalu ditimpa dan sebelumnya hilang tanpa pemberitahuan.
+- Tampilkan alasan kegagalan penjadwalan forwarding di riwayat, dan jangan hapus pesan error lama saat notifikasi dijadwalkan ulang.
+- Catat setiap percobaan forwarding ke logcat beserta jenis error-nya agar masalah endpoint bisa ditelusuri.
+
 ## v1.0.2
 
 ### Features

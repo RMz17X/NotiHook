@@ -39,13 +39,13 @@ val resolvedInterstitialAdUnitId = (findProperty("ADMOB_INTERSTITIAL_AD_UNIT_ID"
     ?: testInterstitialAdUnitId
 
 android {
-    namespace = "com.hijitoko.notihook"
+    namespace = "com.hijilabs.notihook"
     compileSdk {
         version = release(36)
     }
 
     defaultConfig {
-        applicationId = "com.hijitoko.notihook"
+        applicationId = "com.hijilabs.notihook"
         minSdk = 29
         targetSdk = 36
         versionCode = resolvedVersionCode
@@ -55,6 +55,16 @@ android {
         buildConfigField("String", "ADMOB_INTERSTITIAL_AD_UNIT_ID", "\"$resolvedInterstitialAdUnitId\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    testOptions {
+        unitTests {
+            // android.util.Log throws "not mocked" on the JVM, so any code
+            // path that logs would fail the unit tests instead of the
+            // behaviour being asserted. Returning the default value turns
+            // the logging calls into no-ops.
+            isReturnDefaultValues = true
+        }
     }
 
     signingConfigs {
