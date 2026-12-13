@@ -10,7 +10,7 @@
 
 Semua perubahan penting untuk proyek ini akan dicatat di file ini.
 
-## Unreleased
+## v1.0.4
 
 ### Changes
 
