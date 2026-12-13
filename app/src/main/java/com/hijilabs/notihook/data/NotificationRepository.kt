@@ -232,7 +232,36 @@ class NotificationRepository(private val context: Context) {
 
         // Prune only after the forward has been scheduled: pruning first could
         // delete the row the pending WorkManager job is about to read.
+        //
+        // Rows that are still pending are spared from the prune, so the
+        // backlog of pending rows has to be capped separately. Otherwise a
+        // device that is offline for a long time (every forward stays
+        // queued) would grow the table without bound. The excess rows are
+        // marked as failed instead of deleted, so the user can see that they
+        // were never delivered and can resend them.
+        val excessPending = excessPendingIds()
+        if (excessPending.isNotEmpty()) {
+            dao.markForwardFailed(
+                ids = excessPending,
+                error = "Not delivered: the forward backlog was too large"
+            )
+        }
         dao.pruneToLimit(HISTORY_LIMIT)
+    }
+
+    /**
+     * The pending rows that have been waiting long enough to be given up on.
+     *
+     * The pending rows are the ones the queued WorkManager jobs are about to
+     * read, so the newest ones are kept and the oldest ones are given up on.
+     * The returned ids are marked as failed rather than deleted, so the user
+     * can see that they were never delivered and can resend them.
+     *
+     * [pendingIds] must be ordered newest first.
+     */
+    suspend fun excessPendingIds(): List<Long> {
+        val pending = dao.getPendingForwardIds(PENDING_BACKLOG_LIMIT + 1)
+        return excessPendingIds(pending)
     }
 
     suspend fun getNotificationById(id: Long): NotificationRecordEntity? = dao.getNotificationById(id)
@@ -419,6 +448,27 @@ class NotificationRepository(private val context: Context) {
         /** Maximum number of notification records kept in the local history. */
         const val HISTORY_LIMIT = 5000
 
+        /**
+         * Maximum number of notifications that may stay in the "waiting to be
+         * forwarded" state at the same time.
+         *
+         * Pending rows are spared from the history prune, so this is what
+         * keeps the table bounded when the device cannot reach the endpoint
+         * for a long time.
+         */
+        const val PENDING_BACKLOG_LIMIT = 500
+
+        /**
+         * The pending rows that have waited long enough to be given up on.
+         *
+         * [pendingIds] must be ordered newest first (the newest rows are the
+         * ones the queued WorkManager jobs read first). The rows beyond the
+         * backlog limit are returned; the caller marks them as failed so
+         * they become prunable and the user can resend them.
+         */
+        fun excessPendingIds(pendingIds: List<Long>): List<Long> =
+            pendingIds.drop(PENDING_BACKLOG_LIMIT)
+
         private const val TAG = "NotiHookRepository"
 
         /**
@@ -436,6 +486,17 @@ class NotificationRepository(private val context: Context) {
          */
         const val DUPLICATE_WINDOW_MILLIS = 2_000L
 
+        /**
+         * The repository that holds the public releases.
+         *
+         * The update check runs on the device without any GitHub
+         * credentials, so this repository has to be PUBLIC: GitHub answers
+         * 404 to an unauthenticated request for a private repository, which
+         * is indistinguishable from a repository that does not exist.
+         *
+         * Both this constant and [LATEST_RELEASE_URL] have to be changed
+         * together when the repository is renamed or made public.
+         */
         private const val PUBLIC_REPO_URL = "https://github.com/RMz17X/NotiHook-Private"
         private const val LATEST_RELEASE_URL = "https://api.github.com/repos/RMz17X/NotiHook-Private/releases/latest"
 

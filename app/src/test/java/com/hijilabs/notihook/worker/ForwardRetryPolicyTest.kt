@@ -23,7 +23,15 @@ class ForwardRetryPolicyTest {
         assertFalse(ForwardNotificationWorker.isRetryable(401))
         assertFalse(ForwardNotificationWorker.isRetryable(403))
         assertFalse(ForwardNotificationWorker.isRetryable(404))
-        assertFalse(ForwardNotificationWorker.isRetryable(429))
+        assertFalse(ForwardNotificationWorker.isRetryable(422))
+    }
+
+    @Test
+    fun `rate limits and timeouts are retryable`() {
+        // The server explicitly asks for a later attempt, so the
+        // notification must not be dropped because of it.
+        assertTrue(ForwardNotificationWorker.isRetryable(408))
+        assertTrue(ForwardNotificationWorker.isRetryable(429))
     }
 
     @Test

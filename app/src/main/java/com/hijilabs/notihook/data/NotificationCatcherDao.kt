@@ -115,6 +115,11 @@ interface NotificationCatcherDao {
      * Rows that still owe a forward ([ForwardStatus.NOT_SENT] /
      * [ForwardStatus.RETRYING]) are never pruned, otherwise the pending
      * WorkManager job would find no record and silently drop the webhook.
+     *
+     * To keep that exception from growing the table without bound, the
+     * pending rows beyond the allowed backlog are first marked as failed
+     * (see [getPendingForwardIds] and
+     * [NotificationRepository.excessPendingIds]) and become prunable.
      */
     @Query(
         """
@@ -128,6 +133,36 @@ interface NotificationCatcherDao {
         """
     )
     suspend fun pruneToLimit(limit: Int)
+
+    /**
+     * The ids of the rows that still owe a forward, newest first.
+     *
+     * Used to cap the pending backlog: the newest rows are the ones the
+     * queued WorkManager jobs are about to read, the older ones have been
+     * waiting long enough to be given up on.
+     */
+    @Query(
+        """
+        SELECT id FROM notification_records
+        WHERE forwardStatus IN ('NOT_SENT', 'RETRYING')
+        ORDER BY id DESC
+        LIMIT :maxRows
+        """
+    )
+    suspend fun getPendingForwardIds(maxRows: Int): List<Long>
+
+    /**
+     * Marks the given rows as failed so they can be pruned.
+     */
+    @Query(
+        """
+        UPDATE notification_records
+        SET forwardStatus = 'FAILED',
+            forwardError = :error
+        WHERE id IN (:ids)
+        """
+    )
+    suspend fun markForwardFailed(ids: List<Long>, error: String)
 
     /**
      * Creates the row for a newly enabled app without ever overwriting an

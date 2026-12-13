@@ -76,11 +76,14 @@ class ForwardNotificationWorker(
                     Result.success()
                 } else {
                     val error = "HTTP ${response.code}: response does not match expected '${appConfig.expectedResponse}'"
-                    // Only a server-side failure is worth another attempt. A
-                    // response that arrived but did not match the configured
-                    // contract will not change when the same payload is sent
-                    // again, so retrying it would deliver the webhook to the
-                    // user's endpoint three times for one notification.
+                    // The decision is made on the HTTP status, not on whether
+                    // the body matched. A server error or a rate limit is
+                    // transient, so another attempt is worthwhile. A
+                    // response that arrived and simply did not match the
+                    // configured contract would fail the same way again, so
+                    // retrying it would deliver the same webhook to the
+                    // user's endpoint up to three times for one
+                    // notification.
                     if (isRetryable(response.code) && !isLastAttempt()) {
                         repository.updateForwardResult(record.id, ForwardStatus.RETRYING, error, 0L)
                         Result.retry()
@@ -156,11 +159,16 @@ class ForwardNotificationWorker(
         }
 
         /**
-         * Only server-side failures are worth retrying. A 4xx means the request
-         * itself is rejected (bad URL, missing key, unauthorized), so repeating
-         * it produces the same rejection.
+         * Only a transient server-side failure is worth retrying. A plain
+         * 4xx means the request itself was rejected (bad URL, missing key,
+         * unauthorized), so repeating it produces the same rejection.
+         *
+         * Two 4xx codes are the exception because the server explicitly asks
+         * for a later attempt: 408 (Request Timeout) and 429 (Too Many
+         * Requests). Without them a rate-limited endpoint loses the
+         * notification entirely.
          */
-        internal fun isRetryable(code: Int): Boolean = code >= 500
+        internal fun isRetryable(code: Int): Boolean = code >= 500 || code == 408 || code == 429
 
         /**
          * Decides whether a forward response counts as successful according to the
