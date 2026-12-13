@@ -6,9 +6,6 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -86,11 +83,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
-import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.MobileAds
-import com.google.android.gms.ads.LoadAdError
-import com.google.android.gms.ads.interstitial.InterstitialAd
-import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 import com.hijilabs.notihook.data.AppConfigEntity
 import com.hijilabs.notihook.data.AppUpdateInfo
 import com.hijilabs.notihook.data.ForwardStatus
@@ -101,7 +94,6 @@ import com.hijilabs.notihook.forward.ForwardPayloadBuilder
 import com.hijilabs.notihook.ui.AppUiItem
 import com.hijilabs.notihook.ui.MainViewModel
 import com.hijilabs.notihook.ui.theme.NotiHookTheme
-import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -172,25 +164,11 @@ private fun MainScreen(
     val appUpdate by viewModel.appUpdateState.collectAsState()
     val updateCheckInProgress by viewModel.updateCheckInProgressState.collectAsState()
     val updateCheckToastMessage by viewModel.updateCheckToastMessageState.collectAsState()
-    val hostActivity = context.findActivity()
-    val interstitialController = remember(context) {
-        InterstitialAdController(context.applicationContext)
-    }
-
-    LaunchedEffect(Unit) {
-        interstitialController.preload()
-    }
 
     val editing = editingConfig
     if (editing != null) {
         BackHandler(onBack = viewModel::closePerAppConfig)
         val currentItem = appItems.firstOrNull { it.packageName == editing.packageName }
-        LaunchedEffect(editing.packageName, hostActivity) {
-            if (hostActivity == null) return@LaunchedEffect
-
-            delay(3_000)
-            interstitialController.showIfAvailable(hostActivity)
-        }
         PerAppConfigScreen(
             packageName = editing.packageName,
             appName = editing.appName,
@@ -1564,66 +1542,6 @@ private fun BannerAdSlot(
             }
         }
     )
-}
-
-private class InterstitialAdController(
-    private val appContext: Context,
-) {
-    private var interstitialAd: InterstitialAd? = null
-    private var isLoading = false
-
-    fun preload() {
-        val adUnitId = BuildConfig.ADMOB_INTERSTITIAL_AD_UNIT_ID
-        if (adUnitId.isBlank() || isLoading || interstitialAd != null) return
-
-        isLoading = true
-        InterstitialAd.load(
-            appContext,
-            adUnitId,
-            AdRequest.Builder().build(),
-            object : InterstitialAdLoadCallback() {
-                override fun onAdLoaded(ad: InterstitialAd) {
-                    isLoading = false
-                    interstitialAd = ad
-                }
-
-                override fun onAdFailedToLoad(error: LoadAdError) {
-                    isLoading = false
-                    interstitialAd = null
-                }
-            }
-        )
-    }
-
-    fun showIfAvailable(activity: Activity) {
-        if (activity.isFinishing || activity.isDestroyed) return
-
-        val ad = interstitialAd
-        if (ad == null) {
-            preload()
-            return
-        }
-
-        interstitialAd = null
-        ad.fullScreenContentCallback = object : FullScreenContentCallback() {
-            override fun onAdDismissedFullScreenContent() {
-                preload()
-            }
-
-            override fun onAdFailedToShowFullScreenContent(error: com.google.android.gms.ads.AdError) {
-                preload()
-            }
-        }
-        ad.show(activity)
-    }
-}
-
-private tailrec fun Context.findActivity(): Activity? {
-    return when (this) {
-        is Activity -> this
-        is ContextWrapper -> baseContext.findActivity()
-        else -> null
-    }
 }
 
 private fun validateForwardConfig(context: android.content.Context, apiUrl: String, additionalValues: String): String? {
