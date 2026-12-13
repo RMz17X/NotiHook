@@ -13,7 +13,7 @@
 
 - Package diganti ke `com.hijilabs.notihook` (APK lama diblokir Play Protect).
 - Perbaikan bug capture, forwarding, retry, dedupe, dan riwayat notifikasi hasil audit.
-- Update checker diarahkan ke repo RMz17X/NotiHook-Private.
+- Update checker diarahkan ke repo RMz17X/NotiHook.
 
 Semua perubahan penting untuk proyek ini akan dicatat di file ini.
 
@@ -37,7 +37,7 @@ Semua perubahan penting untuk proyek ini akan dicatat di file ini.
 - Gunakan satu koneksi HTTP bersama untuk seluruh pengiriman forwarding (sebelumnya koneksi baru dibuat untuk setiap notifikasi).
 - Abaikan nilai tambahan yang rusak formatnya alih-alih membatalkan pengiriman notifikasi.
 - Laporkan notifikasi yang sudah terhapus dari riwayat sebagai selesai, bukan gagal tanpa jejak.
-- Perbarui alamat repositori di halaman About ke `RMz17X/NotiHook-Private` (alamat lama sudah tidak ada), dan tampilkan kode HTTP saat cek update gagal supaya penyebabnya kelihatan (repo rilis yang private atau tidak ada akan membalas 404).
+- Perbarui alamat repositori di halaman About ke `RMz17X/NotiHook` (alamat lama sudah tidak ada), dan tampilkan kode HTTP saat cek update gagal supaya penyebabnya kelihatan (repo rilis yang private atau tidak ada akan membalas 404).
 - Jangan tandai forward sebagai berhasil kalau endpoint membalas dengan status di luar 2xx, dan terima respons "204 No Content"/"205 Reset Content" pada mode status/custom (endpoint webhook yang tidak mengirim body). Mode "200" tetap mensyaratkan status persis 200.
 - Perbaiki deteksi status respons ketika body memakai `{"status": null}` agar nilai yang dikonfigurasi tetap dicari di body.
 - Tolak additional value dengan nama field notifikasi (`title`, `text`, `pkg`, dan sejenisnya) saat menyimpan konfigurasi, karena nilainya selalu ditimpa dan sebelumnya hilang tanpa pemberitahuan.

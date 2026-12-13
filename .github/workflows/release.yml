@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   build-release:
-    if: github.repository == 'RMz17X/NotiHook-Private'
+    if: github.repository == 'RMz17X/NotiHook'
     runs-on: ubuntu-latest
 
     steps:

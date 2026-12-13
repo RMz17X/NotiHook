@@ -524,8 +524,8 @@ class NotificationRepository(private val context: Context) {
          * Both this constant and [LATEST_RELEASE_URL] have to be changed
          * together when the repository is renamed or made public.
          */
-        private const val PUBLIC_REPO_URL = "https://github.com/RMz17X/NotiHook-Private"
-        private const val LATEST_RELEASE_URL = "https://api.github.com/repos/RMz17X/NotiHook-Private/releases/latest"
+        private const val PUBLIC_REPO_URL = "https://github.com/RMz17X/NotiHook"
+        private const val LATEST_RELEASE_URL = "https://api.github.com/repos/RMz17X/NotiHook/releases/latest"
 
         /**
          * Compares two version strings like "1.10.0" or "1.2-rc1".
