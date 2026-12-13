@@ -76,11 +76,15 @@ class ForwardNotificationWorker(
                     Result.success()
                 } else {
                     val error = "HTTP ${response.code}: response does not match expected '${appConfig.expectedResponse}'"
-                    // Only a server-side failure is worth another attempt. A
-                    // response that arrived but did not match the configured
-                    // contract will not change when the same payload is sent
-                    // again, so retrying it would deliver the webhook to the
-                    // user's endpoint three times for one notification.
+                    // The retry decision is made on the HTTP status alone.
+                    //
+                    // A 5xx, a rate limit and a request timeout are
+                    // transient server-side conditions: the request was not
+                    // processed, so sending it again is the right thing to
+                    // do. A 2xx whose body did not match the configured
+                    // contract, and a 4xx that rejected the request, are not
+                    // retried at all - they would produce exactly the same
+                    // result on a second attempt.
                     if (isRetryable(response.code) && !isLastAttempt()) {
                         repository.updateForwardResult(record.id, ForwardStatus.RETRYING, error, 0L)
                         Result.retry()
@@ -156,11 +160,16 @@ class ForwardNotificationWorker(
         }
 
         /**
-         * Only server-side failures are worth retrying. A 4xx means the request
-         * itself is rejected (bad URL, missing key, unauthorized), so repeating
-         * it produces the same rejection.
+         * Only a transient server-side failure is worth retrying. A plain
+         * 4xx means the request itself was rejected (bad URL, missing key,
+         * unauthorized), so repeating it produces the same rejection.
+         *
+         * Two 4xx codes are the exception because the server explicitly asks
+         * for a later attempt: 408 (Request Timeout) and 429 (Too Many
+         * Requests). Without them a rate-limited endpoint loses the
+         * notification entirely.
          */
-        internal fun isRetryable(code: Int): Boolean = code >= 500
+        internal fun isRetryable(code: Int): Boolean = code >= 500 || code == 408 || code == 429
 
         /**
          * Decides whether a forward response counts as successful according to the
@@ -175,6 +184,11 @@ class ForwardNotificationWorker(
          * says: an endpoint that answers "HTTP 404" with a body that happens
          * to contain the expected marker has rejected the request, and
          * recording it as delivered would hide that from the user.
+         *
+         * The "200" mode stays strict: it accepts exactly 200, so a 204 is
+         * still a failure there. The no-content exemption applies to the
+         * status and custom modes, where the expected value lives in the
+         * body and there is no body to look at.
          */
         internal fun responseMatches(expectedResponse: String, code: Int, body: String): Boolean {
             return when {
@@ -193,11 +207,13 @@ class ForwardNotificationWorker(
             if (body.isBlank() || expected.isBlank()) return false
             return try {
                 val json = JSONObject(body)
-                // A JSON null is stored as JSONObject.NULL, and optString()
-                // turns that into the literal string "null" - which is not
-                // blank, so it would wrongly suppress the body fallback.
+                // A JSON null is stored as JSONObject.NULL. On the Android
+                // platform optString() coerces that sentinel to the literal
+                // string "null", which is not blank and would therefore
+                // suppress the body fallback. isNull() asks the question
+                // directly and behaves the same on every implementation.
+                val statusMissing = json.isNull("status")
                 val status = json.optString("status")
-                val statusMissing = status.isBlank() || status.equals("null", ignoreCase = true)
                 status.equals(expected, ignoreCase = true) ||
                     (statusMissing && body.contains(expected, ignoreCase = true))
             } catch (_: Exception) {

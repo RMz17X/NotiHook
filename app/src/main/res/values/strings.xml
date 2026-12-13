@@ -87,6 +87,7 @@
     <string name="update_check_button">Check Update</string>
     <string name="update_no_update">No update available.</string>
     <string name="update_check_failed">Failed to check for updates.</string>
+    <string name="update_check_failed_status">Failed to check for updates (HTTP %1$d).</string>
 
     <string name="permission_toast_notification_required">Allow notification access first</string>
 

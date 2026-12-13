@@ -23,7 +23,35 @@ class ForwardRetryPolicyTest {
         assertFalse(ForwardNotificationWorker.isRetryable(401))
         assertFalse(ForwardNotificationWorker.isRetryable(403))
         assertFalse(ForwardNotificationWorker.isRetryable(404))
-        assertFalse(ForwardNotificationWorker.isRetryable(429))
+        assertFalse(ForwardNotificationWorker.isRetryable(422))
+    }
+
+    @Test
+    fun `rate limits and timeouts are retryable`() {
+        // The server explicitly asks for a later attempt, so the
+        // notification must not be dropped because of it.
+        assertTrue(ForwardNotificationWorker.isRetryable(408))
+        assertTrue(ForwardNotificationWorker.isRetryable(429))
+    }
+
+    @Test
+    fun `a rejected request is not retried`() {
+        // The endpoint answered and refused the request. Sending it again
+        // would produce the same refusal, and the user would see the same
+        // webhook delivered repeatedly.
+        assertFalse(ForwardNotificationWorker.isRetryable(400))
+        assertFalse(ForwardNotificationWorker.isRetryable(401))
+        assertFalse(ForwardNotificationWorker.isRetryable(403))
+        assertFalse(ForwardNotificationWorker.isRetryable(404))
+    }
+
+    @Test
+    fun `a 2xx whose body did not match is not retried`() {
+        // The endpoint answered successfully but the answer did not carry
+        // the expected marker. That answer will be the same next time, so
+        // the forward is reported as failed instead of being sent again.
+        assertFalse(ForwardNotificationWorker.isRetryable(200))
+        assertFalse(ForwardNotificationWorker.isRetryable(202))
     }
 
     @Test

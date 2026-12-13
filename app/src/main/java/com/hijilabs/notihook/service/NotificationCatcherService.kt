@@ -70,6 +70,12 @@ class NotificationCatcherService : NotificationListenerService() {
             // would be stored as NOT_SENT and never forwarded. NonCancellable
             // keeps the store+schedule pair atomic with respect to the
             // service teardown.
+            //
+            // The history prune is deliberately outside that block: it is a
+            // DELETE over the whole table and it is not part of the pair that
+            // has to survive a teardown. Holding the teardown for it would
+            // stall NotificationListenerService.onDestroy() on the main
+            // thread.
             withContext(NonCancellable) {
                 repository.ingestNotification(
                     packageName = packageName,
@@ -84,6 +90,7 @@ class NotificationCatcherService : NotificationListenerService() {
                     rawExtras = rawExtras,
                 )
             }
+            repository.pruneHistory()
         }
     }
 

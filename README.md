@@ -25,20 +25,20 @@
   <img alt="Material 3" src="https://img.shields.io/badge/Material%203-5F6368?style=for-the-badge&logo=materialdesign&logoColor=white"/>
   <br/>
   <br/>
-  <img alt="Downloads" src="https://img.shields.io/github/downloads/rickicode/NotiHook/total?color=aeff4d&style=for-the-badge&logo=github&label=Downloads&labelColor=4b731a"/>
-  <a href="https://github.com/rickicode/NotiHook/stargazers">
-    <img alt="GitHub Stars" src="https://img.shields.io/github/stars/rickicode/NotiHook?color=ffff00&style=for-the-badge&logo=github&labelColor=a1a116"/>
+  <img alt="Downloads" src="https://img.shields.io/github/downloads/RMz17X/NotiHook-Private/total?color=aeff4d&style=for-the-badge&logo=github&label=Downloads&labelColor=4b731a"/>
+  <a href="https://github.com/RMz17X/NotiHook-Private/stargazers">
+    <img alt="GitHub Stars" src="https://img.shields.io/github/stars/RMz17X/NotiHook-Private?color=ffff00&style=for-the-badge&logo=github&labelColor=a1a116"/>
   </a>
-  <a href="https://github.com/rickicode/NotiHook/releases/latest">
-    <img alt="GitHub Release" src="https://img.shields.io/github/v/release/rickicode/NotiHook?color=a1168e&include_prereleases&logo=github&style=for-the-badge&labelColor=700f63"/>
+  <a href="https://github.com/RMz17X/NotiHook-Private/releases/latest">
+    <img alt="GitHub Release" src="https://img.shields.io/github/v/release/RMz17X/NotiHook-Private?color=a1168e&include_prereleases&logo=github&style=for-the-badge&labelColor=700f63"/>
   </a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/rickicode/NotiHook/releases/latest">
+  <a href="https://github.com/RMz17X/NotiHook-Private/releases/latest">
     <img src="https://i.ibb.co/q0mdc4Z/get-it-on-github.png" height="80" alt="Get it on GitHub Releases" />
   </a>
-  <a href="https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/rickicode/NotiHook/">
+  <a href="https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/RMz17X/NotiHook-Private/">
     <img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" height="60" alt="Get it on Obtainium" />
   </a>
 </p>
@@ -69,14 +69,14 @@ NotiHook juga bisa dipasang dan dipantau updatenya lewat Obtainium karena source
 Source URL:
 
 ```text
-https://github.com/rickicode/NotiHook
+https://github.com/RMz17X/NotiHook-Private
 ```
 
 Langkah singkat:
 
 1. Buka Obtainium
 2. Tambahkan app baru dari source GitHub
-3. Masukkan URL repo `https://github.com/rickicode/NotiHook`
+3. Masukkan URL repo `https://github.com/RMz17X/NotiHook-Private`
 4. Simpan, lalu install dari release terbaru
 
 ## Alur Penggunaan

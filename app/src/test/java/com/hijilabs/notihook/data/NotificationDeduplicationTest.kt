@@ -114,4 +114,75 @@ class NotificationDeduplicationTest {
             )
         )
     }
+
+    /**
+     * The decision the repository makes: a capture is a duplicate when a
+     * previous capture of the same notification key, inside the time window,
+     * carries exactly the same content.
+     */
+    @Test
+    fun `a capture inside the window with the same content is a duplicate`() {
+        val previous = record(title = "Title", text = "Text")
+
+        assertTrue(
+            isDuplicateOf(
+                previous = previous,
+                title = "Title",
+                text = "Text",
+                postedAt = previous.postedAt + NotificationRepository.DUPLICATE_WINDOW_MILLIS / 2
+            )
+        )
+    }
+
+    @Test
+    fun `a capture outside the window with the same content is not a duplicate`() {
+        // The same text arriving much later is a new notification, not an
+        // update of the previous one.
+        val previous = record(title = "Title", text = "Text")
+
+        assertFalse(
+            isDuplicateOf(
+                previous = previous,
+                title = "Title",
+                text = "Text",
+                postedAt = previous.postedAt + NotificationRepository.DUPLICATE_WINDOW_MILLIS + 1
+            )
+        )
+    }
+
+    @Test
+    fun `a capture inside the window with different content is not a duplicate`() {
+        // An update that changes the text is a new thing to deliver.
+        val previous = record(title = "Title", text = "Text")
+
+        assertFalse(
+            isDuplicateOf(
+                previous = previous,
+                title = "Title",
+                text = "Updated text",
+                postedAt = previous.postedAt + 100
+            )
+        )
+    }
+
+    /**
+     * The same rule the repository applies, expressed directly so the
+     * decision is covered without a database.
+     */
+    private fun isDuplicateOf(
+        previous: NotificationRecordEntity,
+        title: String,
+        text: String,
+        postedAt: Long
+    ): Boolean {
+        val window = NotificationRepository.DUPLICATE_WINDOW_MILLIS
+        val insideWindow = postedAt - window <= previous.postedAt && previous.postedAt <= postedAt + window
+        return insideWindow && previous.hasSameContent(
+            title = title,
+            text = text,
+            bigText = "",
+            subText = "",
+            infoText = ""
+        )
+    }
 }

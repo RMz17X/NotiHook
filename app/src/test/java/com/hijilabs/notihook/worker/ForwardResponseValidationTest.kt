@@ -15,6 +15,50 @@ class ForwardResponseValidationTest {
     }
 
     @Test
+    fun `the response contract is the same in every mode`() {
+        // A table of every mode against every interesting status, so a
+        // change to one branch cannot silently change another.
+        val modes = listOf(
+            AppConfigEntity.MODE_HTTP_200,
+            AppConfigEntity.MODE_STATUS_SUCCESS,
+            "DONE"
+        )
+
+        for (mode in modes) {
+            // No mode accepts a status outside 2xx.
+            assertFalse("$mode / 400", ForwardNotificationWorker.responseMatches(mode, 400, ""))
+            assertFalse("$mode / 404", ForwardNotificationWorker.responseMatches(mode, 404, ""))
+            assertFalse("$mode / 500", ForwardNotificationWorker.responseMatches(mode, 500, ""))
+            assertFalse(
+                "$mode / 404 with a matching body",
+                ForwardNotificationWorker.responseMatches(mode, 404, """{"status":"DONE"}""")
+            )
+        }
+
+        // The "200" mode is strict: it only accepts exactly 200, so a 204
+        // (which the status modes accept) is still a failure there.
+        assertTrue(
+            "200 mode / 200",
+            ForwardNotificationWorker.responseMatches(AppConfigEntity.MODE_HTTP_200, 200, "")
+        )
+        assertFalse(
+            "200 mode / 204",
+            ForwardNotificationWorker.responseMatches(AppConfigEntity.MODE_HTTP_200, 204, "")
+        )
+
+        // The status modes accept a no-content response, because there is
+        // no body to match against.
+        assertTrue(
+            "success mode / 204",
+            ForwardNotificationWorker.responseMatches(AppConfigEntity.MODE_STATUS_SUCCESS, 204, "")
+        )
+        assertTrue(
+            "custom mode / 205",
+            ForwardNotificationWorker.responseMatches("DONE", 205, "")
+        )
+    }
+
+    @Test
     fun `success mode matches json status field`() {
         assertTrue(
             ForwardNotificationWorker.responseMatches(
@@ -101,15 +145,31 @@ class ForwardResponseValidationTest {
 
     @Test
     fun `a json null status falls back to searching the body`() {
-        // org.json turns a JSON null into the literal string "null", which is
-        // not blank, so it must not disable the body fallback.
+        // On Android optString("status") coerces a JSON null to the literal
+        // string "null", which is not blank and would therefore suppress the
+        // body fallback. The check uses isNull() instead, so it behaves the
+        // same on every implementation.
+        //
+        // The JVM org.json used here returns an empty string for a JSON
+        // null, so this test cannot see the platform difference on its own.
+        // The instrumented test pins the platform behaviour.
         assertTrue(ForwardNotificationWorker.responseMatches("DONE", 200, """{"status":null,"result":"DONE"}"""))
         assertTrue(ForwardNotificationWorker.responseMatches("DONE", 200, """{"status":null,"message":"DONE"}"""))
     }
 
     @Test
-    fun `a json null status without the marker still does not match`() {
+    fun `a json null status is treated as an absent status`() {
+        // The status must not be read as the text "null": a body that
+        // contains the literal text "null" but no marker must not match.
         assertFalse(ForwardNotificationWorker.responseMatches("DONE", 200, """{"status":null}"""))
+        assertFalse(ForwardNotificationWorker.responseMatches("DONE", 200, """{"status":null,"result":"ok"}"""))
+    }
+
+    @Test
+    fun `an explicit status wins over the body fallback`() {
+        // A body that carries a status field is judged by that field; the
+        // raw body is not searched for the expected value.
+        assertFalse(ForwardNotificationWorker.responseMatches("OK", 200, """{"status":"FAILED","note":"OK"}"""))
     }
 
     @Test

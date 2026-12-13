@@ -12,9 +12,12 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.await
 import androidx.work.workDataOf
 import com.hijilabs.notihook.forward.AdditionalValuesCodec
+import com.hijilabs.notihook.forward.ForwardPayloadBuilder
 import com.hijilabs.notihook.worker.ForwardNotificationWorker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -39,7 +42,15 @@ data class AppUpdateInfo(
 sealed interface AppUpdateCheckResult {
     data class Available(val update: AppUpdateInfo) : AppUpdateCheckResult
     data object NoUpdate : AppUpdateCheckResult
-    data object Failure : AppUpdateCheckResult
+
+    /**
+     * The check could not be completed.
+     *
+     * [httpStatus] carries the status code of the release API when there
+     * was one, so the user can be told why the check failed instead of a
+     * generic message. It is 0 when the request never got an answer.
+     */
+    data class Failure(val httpStatus: Int = 0) : AppUpdateCheckResult
 }
 
 class NotificationRepository(private val context: Context) {
@@ -147,6 +158,11 @@ class NotificationRepository(private val context: Context) {
         // Same reasoning as setAppEnabled(): the endpoint and the "catch"
         // toggle are written together so a concurrent toggle cannot wipe the
         // endpoint (or a concurrent save reset the toggle).
+        //
+        // The reserved keys are dropped here as well as in the UI: they are
+        // filled in by the notification itself, so keeping them would store
+        // a value that is silently overwritten on every forward.
+        val usableValues = additionalValues.filterKeys { !ForwardPayloadBuilder.isReservedPayloadKey(it) }
         database.withTransaction {
             val existing = dao.getAppConfig(packageName)
             val mergedEnabled = existing?.enabled ?: false
@@ -159,13 +175,12 @@ class NotificationRepository(private val context: Context) {
                     apiUrl = apiUrl.trim(),
                     httpMethod = httpMethod,
                     payloadType = payloadType,
-                    additionalValuesJson = AdditionalValuesCodec.encode(additionalValues),
+                    additionalValuesJson = AdditionalValuesCodec.encode(usableValues),
                     expectedResponse = expectedResponse.trim().ifBlank { AppConfigEntity.DEFAULT_EXPECTED_RESPONSE }
                 )
             )
         }
     }
-
     suspend fun getAppConfig(packageName: String): AppConfigEntity? = dao.getAppConfig(packageName)
 
     suspend fun ingestNotification(
@@ -229,10 +244,42 @@ class NotificationRepository(private val context: Context) {
                 forwardedAt = 0L
             )
         }
+    }
 
-        // Prune only after the forward has been scheduled: pruning first could
-        // delete the row the pending WorkManager job is about to read.
+    /**
+     * Keeps the history bounded. Runs after the notification has been
+     * stored and its forward scheduled: pruning first could delete the row
+     * the pending WorkManager job is about to read.
+     *
+     * Rows that are still pending are spared from the prune, so the backlog
+     * of pending rows has to be capped separately. Otherwise a device that
+     * cannot reach the endpoint for a long time (every forward stays queued)
+     * would grow the table without bound. The excess rows are marked as
+     * failed instead of deleted, so the user can see that they were never
+     * delivered and can resend them.
+     */
+    suspend fun pruneHistory() {
+        val excessPending = excessPendingIds()
+        if (excessPending.isNotEmpty()) {
+            dao.markForwardFailed(
+                ids = excessPending,
+                error = "Not delivered: the forward backlog was too large"
+            )
+        }
         dao.pruneToLimit(HISTORY_LIMIT)
+    }
+
+    /**
+     * The pending rows that have been waiting long enough to be given up on.
+     *
+     * The pending rows are the ones the queued WorkManager jobs are about to
+     * read, so the newest ones are kept and the oldest ones are given up on.
+     * The returned ids are marked as failed rather than deleted, so the user
+     * can see that they were never delivered and can resend them.
+     */
+    suspend fun excessPendingIds(): List<Long> {
+        val pending = dao.getPendingForwardIds(PENDING_BACKLOG_LIMIT + 1)
+        return excessPendingIds(pending)
     }
 
     suspend fun getNotificationById(id: Long): NotificationRecordEntity? = dao.getNotificationById(id)
@@ -302,19 +349,19 @@ class NotificationRepository(private val context: Context) {
                 if (!response.isSuccessful) {
                     // The most common cause is a release repository that is
                     // private or gone: GitHub answers 404 to an
-                    // unauthenticated request either way. Log the status so
-                    // the real reason is not hidden behind a generic
-                    // "failed to check for updates".
+                    // unauthenticated request either way. The status is
+                    // reported to the caller so the reason is not hidden
+                    // behind a generic "failed to check for updates".
                     Log.w(TAG, "Update check against $LATEST_RELEASE_URL returned HTTP ${response.code}")
-                    return@withContext AppUpdateCheckResult.Failure
+                    return@withContext AppUpdateCheckResult.Failure(response.code)
                 }
 
                 val body = response.body?.string().orEmpty()
-                if (body.isBlank()) return@withContext AppUpdateCheckResult.Failure
+                if (body.isBlank()) return@withContext AppUpdateCheckResult.Failure()
 
                 val json = JSONObject(body)
                 val latestTag = json.optString("tag_name").removePrefix("v").trim()
-                if (latestTag.isBlank()) return@withContext AppUpdateCheckResult.Failure
+                if (latestTag.isBlank()) return@withContext AppUpdateCheckResult.Failure()
 
                 val currentVersion = resolveCurrentVersionName()
                 if (compareVersions(latestTag, currentVersion) <= 0) {
@@ -346,14 +393,14 @@ class NotificationRepository(private val context: Context) {
                     )
                 )
             }
-        }.getOrElse { AppUpdateCheckResult.Failure }
+        }.getOrElse { AppUpdateCheckResult.Failure() }
     }
 
     suspend fun getAvailableAppUpdate(): AppUpdateInfo? {
         return when (val result = checkAppUpdate()) {
             is AppUpdateCheckResult.Available -> result.update
             AppUpdateCheckResult.NoUpdate -> null
-            AppUpdateCheckResult.Failure -> null
+            is AppUpdateCheckResult.Failure -> null
         }
     }
 
@@ -381,12 +428,21 @@ class NotificationRepository(private val context: Context) {
             .build()
 
         return try {
+            // WorkManager enqueues on its own executor and reports the
+            // outcome through the returned Operation. Waiting for it is what
+            // makes an asynchronous scheduling failure visible; catching only
+            // the synchronous call would miss it and leave the row pending
+            // forever with no work scheduled.
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "forward_notification_$notificationId",
                 if (force) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
                 request
-            )
+            ).await()
             true
+        } catch (e: CancellationException) {
+            // The caller was cancelled (the listener service is going away).
+            // That is not a scheduling failure and must not be recorded as one.
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Could not schedule the forward for notification $notificationId", e)
             updateForwardResult(
@@ -419,6 +475,27 @@ class NotificationRepository(private val context: Context) {
         /** Maximum number of notification records kept in the local history. */
         const val HISTORY_LIMIT = 5000
 
+        /**
+         * Maximum number of notifications that may stay in the "waiting to be
+         * forwarded" state at the same time.
+         *
+         * Pending rows are spared from the history prune, so this is what
+         * keeps the table bounded when the device cannot reach the endpoint
+         * for a long time.
+         */
+        const val PENDING_BACKLOG_LIMIT = 500
+
+        /**
+         * The pending rows that have waited long enough to be given up on.
+         *
+         * [pendingIds] must be ordered newest first (the newest rows are the
+         * ones the queued WorkManager jobs read first). The rows beyond the
+         * backlog limit are returned; the caller marks them as failed so
+         * they become prunable and the user can resend them.
+         */
+        fun excessPendingIds(pendingIds: List<Long>): List<Long> =
+            pendingIds.drop(PENDING_BACKLOG_LIMIT)
+
         private const val TAG = "NotiHookRepository"
 
         /**
@@ -436,6 +513,17 @@ class NotificationRepository(private val context: Context) {
          */
         const val DUPLICATE_WINDOW_MILLIS = 2_000L
 
+        /**
+         * The repository that holds the public releases.
+         *
+         * The update check runs on the device without any GitHub
+         * credentials, so this repository has to be PUBLIC: GitHub answers
+         * 404 to an unauthenticated request for a private repository, which
+         * is indistinguishable from a repository that does not exist.
+         *
+         * Both this constant and [LATEST_RELEASE_URL] have to be changed
+         * together when the repository is renamed or made public.
+         */
         private const val PUBLIC_REPO_URL = "https://github.com/RMz17X/NotiHook-Private"
         private const val LATEST_RELEASE_URL = "https://api.github.com/repos/RMz17X/NotiHook-Private/releases/latest"
 

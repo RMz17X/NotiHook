@@ -232,8 +232,19 @@ private fun MainScreen(
 
     LaunchedEffect(updateCheckToastMessage) {
         val message = updateCheckToastMessage ?: return@LaunchedEffect
-        val text = when (message) {
-            "APP_UPDATE_NONE" -> context.getString(R.string.update_no_update)
+        val text = when {
+            message == "APP_UPDATE_NONE" -> context.getString(R.string.update_no_update)
+            // The status code tells the user whether the release repository
+            // could not be reached at all, or whether it answered that it
+            // does not exist. A bare "failed" leaves both open.
+            message.startsWith("APP_UPDATE_FAILED:") -> {
+                val status = message.substringAfter(":").toIntOrNull() ?: 0
+                if (status > 0) {
+                    context.getString(R.string.update_check_failed_status, status)
+                } else {
+                    context.getString(R.string.update_check_failed)
+                }
+            }
             else -> context.getString(R.string.update_check_failed)
         }
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
@@ -754,7 +765,12 @@ private fun HistoriesTab(
                         Spacer(Modifier.height(6.dp))
                         Text("${item.appName} • ${formatDate(item.postedAt)}", style = MaterialTheme.typography.bodySmall)
                         Text(stringResource(R.string.history_status_forward, forwardStatusLabel(item.forwardStatus)), style = MaterialTheme.typography.bodySmall)
-                        if ((item.forwardStatus == ForwardStatus.FAILED || item.forwardStatus == ForwardStatus.RETRYING) && item.forwardError.isNotBlank()) {
+                        // The error is shown for every state that can carry
+                        // one. A resend keeps the previous message until the
+                        // new attempt produces its own result, so hiding it
+                        // here would swallow the reason the last attempt
+                        // failed while the row says "pending".
+                        if (item.forwardError.isNotBlank()) {
                             Text(stringResource(R.string.history_error, item.forwardError), style = MaterialTheme.typography.bodySmall)
                         }
                         if (ForwardStatus.canResend(item.forwardStatus)) {
@@ -787,7 +803,7 @@ private fun HistoriesTab(
                     Text(stringResource(R.string.field_infotext, selectedItem.infoText))
                     Text(stringResource(R.string.field_name, selectedItem.appName))
                     Text(stringResource(R.string.field_pkg, selectedItem.packageName))
-                    if (selectedItem.forwardStatus == ForwardStatus.FAILED && selectedItem.forwardError.isNotBlank()) {
+                    if (selectedItem.forwardError.isNotBlank()) {
                         Text(
                             stringResource(R.string.history_error, selectedItem.forwardError),
                             color = MaterialTheme.colorScheme.error,

@@ -87,6 +87,7 @@
     <string name="update_check_button">Cek Update</string>
     <string name="update_no_update">Tidak ada update.</string>
     <string name="update_check_failed">Gagal memeriksa update.</string>
+    <string name="update_check_failed_status">Gagal memeriksa update (HTTP %1$d).</string>
 
     <string name="permission_toast_notification_required">Izinkan akses notifikasi terlebih dahulu</string>
 
