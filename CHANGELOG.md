@@ -29,7 +29,7 @@ Semua perubahan penting untuk proyek ini akan dicatat di file ini.
 - Gunakan satu koneksi HTTP bersama untuk seluruh pengiriman forwarding (sebelumnya koneksi baru dibuat untuk setiap notifikasi).
 - Abaikan nilai tambahan yang rusak formatnya alih-alih membatalkan pengiriman notifikasi.
 - Laporkan notifikasi yang sudah terhapus dari riwayat sebagai selesai, bukan gagal tanpa jejak.
-- Perbarui alamat repositori dan cek update ke `RMz17X/NotiHook-Private` (alamat lama sudah tidak ada).
+- Perbarui alamat repositori di halaman About ke `RMz17X/NotiHook-Private` (alamat lama sudah tidak ada), dan catat kode HTTP saat cek update gagal supaya penyebabnya bisa ditelusuri.
 - Jangan tandai forward sebagai berhasil kalau endpoint membalas dengan status di luar 2xx, dan terima respons "204 No Content" (endpoint webhook yang tidak mengirim body).
 - Perbaiki deteksi status respons ketika body memakai `{"status": null}` agar nilai yang dikonfigurasi tetap dicari di body.
 - Tolak additional value dengan nama field notifikasi (`title`, `text`, `pkg`, dan sejenisnya) saat menyimpan konfigurasi, karena nilainya selalu ditimpa dan sebelumnya hilang tanpa pemberitahuan.
