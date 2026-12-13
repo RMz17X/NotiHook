@@ -24,7 +24,6 @@ val resolvedVersionName = (findProperty("VERSION_NAME") as String?)
     ?: "1.0"
 val testAdMobAppId = "ca-app-pub-3940256099942544~3347511713"
 val testBannerAdUnitId = "ca-app-pub-3940256099942544/6300978111"
-val testInterstitialAdUnitId = "ca-app-pub-3940256099942544/1033173712"
 val resolvedAdMobAppId = (findProperty("ADMOB_APP_ID") as String?)
     ?.trim()
     ?.ifBlank { null }
@@ -33,10 +32,6 @@ val resolvedBannerAdUnitId = (findProperty("ADMOB_BANNER_AD_UNIT_ID") as String?
     ?.trim()
     ?.ifBlank { null }
     ?: testBannerAdUnitId
-val resolvedInterstitialAdUnitId = (findProperty("ADMOB_INTERSTITIAL_AD_UNIT_ID") as String?)
-    ?.trim()
-    ?.ifBlank { null }
-    ?: testInterstitialAdUnitId
 
 android {
     namespace = "com.hijilabs.notihook"
@@ -52,7 +47,6 @@ android {
         versionName = resolvedVersionName
         manifestPlaceholders["adMobAppId"] = resolvedAdMobAppId
         buildConfigField("String", "ADMOB_BANNER_AD_UNIT_ID", "\"$resolvedBannerAdUnitId\"")
-        buildConfigField("String", "ADMOB_INTERSTITIAL_AD_UNIT_ID", "\"$resolvedInterstitialAdUnitId\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

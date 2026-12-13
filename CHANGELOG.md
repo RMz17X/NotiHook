@@ -12,6 +12,10 @@ Semua perubahan penting untuk proyek ini akan dicatat di file ini.
 
 ## Unreleased
 
+### Changes
+
+- Iklan layar penuh (full-screen) dihapus dari aplikasi; NotiHook sekarang hanya menampilkan iklan banner di tab Riwayat, tab Pengaturan, dan layar konfigurasi aplikasi.
+
 ### Bugfixes
 
 - Ganti package aplikasi dari `com.hijitoko.notihook` menjadi `com.hijilabs.notihook` (v1.0.2 diblokir Play Protect karena package lama).
