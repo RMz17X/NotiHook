@@ -78,7 +78,7 @@
     <string name="about_body">Aplikasi ini menangkap notifikasi dari aplikasi yang Anda pilih, menyimpan histori secara lokal, dan bisa meneruskan data ke API secara opsional.</string>
     <string name="about_features">Fitur utama: filter aplikasi, histori notifikasi, verifikasi izin background, dan auto-forward dengan User-Agent global.</string>
     <string name="about_open_source">Untuk mengunduh versi terbaru aplikasi, buka repository ini:</string>
-    <string name="about_repository_url">https://github.com/RMz17X/NotiHook-Private</string>
+    <string name="about_repository_url">https://github.com/RMz17X/NotiHook</string>
     <string name="update_dialog_title">Update v%1$s tersedia</string>
     <string name="update_dialog_body">Versi NotiHook yang lebih baru tersedia untuk diunduh.</string>
     <string name="update_release_notes_fallback">Catatan rilis tersedia di halaman GitHub Release terbaru.</string>
