@@ -55,6 +55,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val appUpdate = MutableStateFlow<AppUpdateInfo?>(null)
     private val updateCheckInProgress = MutableStateFlow(false)
     private val updateCheckToastMessage = MutableStateFlow<String?>(null)
+    // Bumped every time a per-app configuration is written. It lets the
+    // configuration screen show the "saved" feedback without leaving the
+    // screen; null means "nothing to announce".
+    private val configSaveToken = MutableStateFlow<Int?>(null)
 
     val globalSettings: StateFlow<GlobalSettingsEntity> = repository.observeGlobalSettings()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GlobalSettingsEntity())
@@ -85,6 +89,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val appUpdateState: StateFlow<AppUpdateInfo?> = appUpdate
     val updateCheckInProgressState: StateFlow<Boolean> = updateCheckInProgress
     val updateCheckToastMessageState: StateFlow<String?> = updateCheckToastMessage
+    val configSaveTokenState: StateFlow<Int?> = configSaveToken
 
     init {
         loadInstalledApps()
@@ -161,8 +166,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 additionalValues = editorToMap(current.additionalValuesEditor),
                 expectedResponse = current.expectedResponse
             )
-            editingConfig.value = null
+            // The configuration screen stays open after a save: the user
+            // often adjusts one field and saves again. Clearing
+            // editingConfig here is what used to close the screen. The
+            // token only announces the write so the screen can show the
+            // "saved" feedback.
+            configSaveToken.value = (configSaveToken.value ?: 0) + 1
         }
+    }
+
+    fun consumeConfigSaveToken() {
+        configSaveToken.value = null
     }
 
     fun saveGlobalSettings(userAgent: String) {

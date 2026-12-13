@@ -38,6 +38,7 @@ Semua perubahan penting untuk proyek ini akan dicatat di file ini.
 - Catat setiap percobaan forwarding ke logcat beserta jenis error-nya agar masalah endpoint bisa ditelusuri.
 - Jangan ulangi pengiriman webhook yang sudah ditolak endpoint (balasan 4xx) atau yang balannya tidak sesuai status yang diharapkan; ulangi hanya kalau server yang erred (5xx), endpoint sedang membatasi laju (429), atau request timeout (408) — dengan begitu satu notifikasi tidak terkirim berulang ke endpoint yang sama.
 - Laporkan endpoint yang tidak bisa dibaca sebagai URL valid, jangan diam-diam memakai URL mentah yang tidak bisa dipanggil.
+- Simpan konfigurasi aplikasi tidak lagi menutup layar konfigurasi; pengguna tetap berada di layar tersebut dan diberi tahu lewat toast "Tersimpan". Kembali ke daftar aplikasi tetap lewat tombol back.
 
 ## v1.0.2
 
