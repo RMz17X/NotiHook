@@ -39,13 +39,13 @@ val resolvedInterstitialAdUnitId = (findProperty("ADMOB_INTERSTITIAL_AD_UNIT_ID"
     ?: testInterstitialAdUnitId
 
 android {
-    namespace = "com.hijitoko.notihook"
+    namespace = "com.hijilabs.notihook"
     compileSdk {
         version = release(36)
     }
 
     defaultConfig {
-        applicationId = "com.hijitoko.notihook"
+        applicationId = "com.hijilabs.notihook"
         minSdk = 29
         targetSdk = 36
         versionCode = resolvedVersionCode
