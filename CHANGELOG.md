@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.3
+
+### Bugfixes
+
+- Package diganti ke `com.hijilabs.notihook` (APK lama diblokir Play Protect).
+- Perbaikan bug capture, forwarding, retry, dedupe, dan riwayat notifikasi hasil audit.
+- Update checker diarahkan ke repo RMz17X/NotiHook-Private.
+
 Semua perubahan penting untuk proyek ini akan dicatat di file ini.
 
 ## Unreleased
