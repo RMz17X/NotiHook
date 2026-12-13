@@ -76,14 +76,15 @@ class ForwardNotificationWorker(
                     Result.success()
                 } else {
                     val error = "HTTP ${response.code}: response does not match expected '${appConfig.expectedResponse}'"
-                    // The decision is made on the HTTP status, not on whether
-                    // the body matched. A server error or a rate limit is
-                    // transient, so another attempt is worthwhile. A
-                    // response that arrived and simply did not match the
-                    // configured contract would fail the same way again, so
-                    // retrying it would deliver the same webhook to the
-                    // user's endpoint up to three times for one
-                    // notification.
+                    // The retry decision is made on the HTTP status alone.
+                    //
+                    // A 5xx, a rate limit and a request timeout are
+                    // transient server-side conditions: the request was not
+                    // processed, so sending it again is the right thing to
+                    // do. A 2xx whose body did not match the configured
+                    // contract, and a 4xx that rejected the request, are not
+                    // retried at all - they would produce exactly the same
+                    // result on a second attempt.
                     if (isRetryable(response.code) && !isLastAttempt()) {
                         repository.updateForwardResult(record.id, ForwardStatus.RETRYING, error, 0L)
                         Result.retry()
@@ -183,6 +184,11 @@ class ForwardNotificationWorker(
          * says: an endpoint that answers "HTTP 404" with a body that happens
          * to contain the expected marker has rejected the request, and
          * recording it as delivered would hide that from the user.
+         *
+         * The "200" mode stays strict: it accepts exactly 200, so a 204 is
+         * still a failure there. The no-content exemption applies to the
+         * status and custom modes, where the expected value lives in the
+         * body and there is no body to look at.
          */
         internal fun responseMatches(expectedResponse: String, code: Int, body: String): Boolean {
             return when {
@@ -201,11 +207,13 @@ class ForwardNotificationWorker(
             if (body.isBlank() || expected.isBlank()) return false
             return try {
                 val json = JSONObject(body)
-                // A JSON null is stored as JSONObject.NULL, and optString()
-                // turns that into the literal string "null" - which is not
-                // blank, so it would wrongly suppress the body fallback.
+                // A JSON null is stored as JSONObject.NULL. On the Android
+                // platform optString() coerces that sentinel to the literal
+                // string "null", which is not blank and would therefore
+                // suppress the body fallback. isNull() asks the question
+                // directly and behaves the same on every implementation.
+                val statusMissing = json.isNull("status")
                 val status = json.optString("status")
-                val statusMissing = status.isBlank() || status.equals("null", ignoreCase = true)
                 status.equals(expected, ignoreCase = true) ||
                     (statusMissing && body.contains(expected, ignoreCase = true))
             } catch (_: Exception) {

@@ -232,8 +232,19 @@ private fun MainScreen(
 
     LaunchedEffect(updateCheckToastMessage) {
         val message = updateCheckToastMessage ?: return@LaunchedEffect
-        val text = when (message) {
-            "APP_UPDATE_NONE" -> context.getString(R.string.update_no_update)
+        val text = when {
+            message == "APP_UPDATE_NONE" -> context.getString(R.string.update_no_update)
+            // The status code tells the user whether the release repository
+            // could not be reached at all, or whether it answered that it
+            // does not exist. A bare "failed" leaves both open.
+            message.startsWith("APP_UPDATE_FAILED:") -> {
+                val status = message.substringAfter(":").toIntOrNull() ?: 0
+                if (status > 0) {
+                    context.getString(R.string.update_check_failed_status, status)
+                } else {
+                    context.getString(R.string.update_check_failed)
+                }
+            }
             else -> context.getString(R.string.update_check_failed)
         }
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()

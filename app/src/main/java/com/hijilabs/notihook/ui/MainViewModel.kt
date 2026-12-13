@@ -212,8 +212,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     AppUpdateCheckResult.NoUpdate -> {
                         updateCheckToastMessage.value = "APP_UPDATE_NONE"
                     }
-                    AppUpdateCheckResult.Failure -> {
-                        updateCheckToastMessage.value = "APP_UPDATE_FAILED"
+                    is AppUpdateCheckResult.Failure -> {
+                        updateCheckToastMessage.value = "APP_UPDATE_FAILED:${result.httpStatus}"
                     }
                 }
             } finally {
