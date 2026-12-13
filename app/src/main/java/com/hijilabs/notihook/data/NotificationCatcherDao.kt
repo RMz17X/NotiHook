@@ -24,6 +24,33 @@ interface NotificationCatcherDao {
     @Query("SELECT * FROM notification_records WHERE id = :id LIMIT 1")
     suspend fun getNotificationById(id: Long): NotificationRecordEntity?
 
+    /**
+     * Returns the records captured for the same logical notification
+     * ([notificationKey] is stable across updates of one notification) whose
+     * post time lies within the given window around [postedAt].
+     *
+     * Used to de-duplicate the "updated notification" callbacks the system
+     * delivers. The candidates are filtered by content in the repository (see
+     * [NotificationRecordEntity.hasSameContent]) so the content comparison
+     * stays exact and unit-testable.
+     */
+    @Query(
+        """
+        SELECT * FROM notification_records
+        WHERE packageName = :packageName
+          AND notificationKey = :notificationKey
+          AND postedAt >= :sincePostedAt
+          AND postedAt <= :untilPostedAt
+        ORDER BY id DESC
+        """
+    )
+    suspend fun findCandidatesByNotificationKey(
+        packageName: String,
+        notificationKey: String,
+        sincePostedAt: Long,
+        untilPostedAt: Long
+    ): List<NotificationRecordEntity>
+
     @Query(
         """
         UPDATE notification_records
@@ -39,7 +66,6 @@ interface NotificationCatcherDao {
         """
         UPDATE notification_records
         SET forwardStatus = :status,
-            forwardError = '',
             forwardedAt = 0
         WHERE id = :id
         """
@@ -78,15 +104,38 @@ interface NotificationCatcherDao {
     @Query("SELECT * FROM global_settings WHERE id = 1 LIMIT 1")
     suspend fun getGlobalSettings(): GlobalSettingsEntity?
 
+    /**
+     * Keeps the history bounded. Retention is ordered by insertion order
+     * ([NotificationRecordEntity.id]) rather than
+     * [NotificationRecordEntity.postedAt]: the system replays active
+     * notifications with their original post time when the listener is
+     * re-bound, so a freshly captured row can carry an old timestamp and
+     * would otherwise be pruned immediately.
+     *
+     * Rows that still owe a forward ([ForwardStatus.NOT_SENT] /
+     * [ForwardStatus.RETRYING]) are never pruned, otherwise the pending
+     * WorkManager job would find no record and silently drop the webhook.
+     */
     @Query(
         """
         DELETE FROM notification_records
         WHERE id NOT IN (
             SELECT id FROM notification_records
-            ORDER BY postedAt DESC
+            ORDER BY id DESC
             LIMIT :limit
         )
+        AND forwardStatus NOT IN ('NOT_SENT', 'RETRYING')
         """
     )
     suspend fun pruneToLimit(limit: Int)
+
+    /**
+     * Creates the row for a newly enabled app without ever overwriting an
+     * existing configuration. [OnConflictStrategy.IGNORE] keeps a concurrent
+     * save of the API endpoint safe: the insert is dropped instead of
+     * replacing (and therefore resetting) the row another writer just
+     * populated.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAppConfigIfAbsent(config: AppConfigEntity): Long
 }

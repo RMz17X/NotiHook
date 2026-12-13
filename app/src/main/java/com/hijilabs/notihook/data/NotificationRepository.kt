@@ -3,6 +3,8 @@ package com.hijilabs.notihook.data
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.util.Log
+import androidx.room.withTransaction
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -41,8 +43,9 @@ sealed interface AppUpdateCheckResult {
 }
 
 class NotificationRepository(private val context: Context) {
-    private val dao = AppDatabase.getInstance(context).notificationCatcherDao()
-    private val httpClient = OkHttpClient()
+    private val database = AppDatabase.getInstance(context)
+    private val dao = database.notificationCatcherDao()
+    private val httpClient by lazy { OkHttpClient() }
 
     fun observeEnabledHistories(): Flow<List<NotificationRecordEntity>> = dao.observeEnabledHistories()
 
@@ -82,32 +85,52 @@ class NotificationRepository(private val context: Context) {
     }
 
     suspend fun setAppEnabled(packageName: String, appName: String, enabled: Boolean) {
-        val existing = dao.getAppConfig(packageName)
-        if (existing == null) {
-            // Seed new configs from the global expected response default so a
-            // value set once in Settings applies to every newly configured app.
-            val globalDefault = dao.getGlobalSettings()?.defaultExpectedResponse
-                ?.trim()
-                ?.ifBlank { null }
-                ?: AppConfigEntity.DEFAULT_EXPECTED_RESPONSE
-            dao.upsertAppConfig(
-                AppConfigEntity(
+        // The read-modify-write happens inside one Room transaction so that a
+        // concurrent savePerAppForwardConfig() can neither lose the API
+        // endpoint nor have it reset to the defaults by a stale REPLACE.
+        database.withTransaction {
+            val existing = dao.getAppConfig(packageName)
+            if (existing == null) {
+                // Seed new configs from the global expected response default so a
+                // value set once in Settings applies to every newly configured app.
+                val globalDefault = dao.getGlobalSettings()?.defaultExpectedResponse
+                    ?.trim()
+                    ?.ifBlank { null }
+                    ?: AppConfigEntity.DEFAULT_EXPECTED_RESPONSE
+                // IGNORE, not REPLACE: if another writer created the row in the
+                // meantime its endpoint must survive this toggle.
+                val inserted = dao.insertAppConfigIfAbsent(
+                    AppConfigEntity(
+                        packageName = packageName,
+                        appName = appName,
+                        enabled = enabled,
+                        forwardEnabled = false,
+                        expectedResponse = globalDefault
+                    )
+                )
+                if (inserted == -1L) {
+                    // The row already existed (insert was ignored). Apply the
+                    // toggle to it instead of silently dropping it.
+                    val current = dao.getAppConfig(packageName)
+                    if (current != null) {
+                        dao.updateEnabledState(
+                            packageName = packageName,
+                            appName = appName,
+                            enabled = enabled,
+                            forwardEnabled = if (enabled) current.forwardEnabled else false
+                        )
+                    }
+                }
+            } else {
+                // Update only the toggle-related columns so a concurrent
+                // savePerAppForwardConfig() can never be overwritten by a stale copy.
+                dao.updateEnabledState(
                     packageName = packageName,
                     appName = appName,
                     enabled = enabled,
-                    forwardEnabled = false,
-                    expectedResponse = globalDefault
+                    forwardEnabled = if (enabled) existing.forwardEnabled else false
                 )
-            )
-        } else {
-            // Update only the toggle-related columns so a concurrent
-            // savePerAppForwardConfig() can never be overwritten by a stale copy.
-            dao.updateEnabledState(
-                packageName = packageName,
-                appName = appName,
-                enabled = enabled,
-                forwardEnabled = if (enabled) existing.forwardEnabled else false
-            )
+            }
         }
     }
 
@@ -121,20 +144,26 @@ class NotificationRepository(private val context: Context) {
         additionalValues: Map<String, String>,
         expectedResponse: String
     ) {
-        val existing = dao.getAppConfig(packageName)
-        val mergedEnabled = existing?.enabled ?: false
-        val config = AppConfigEntity(
-            packageName = packageName,
-            appName = appName,
-            enabled = mergedEnabled,
-            forwardEnabled = if (mergedEnabled) forwardEnabled else false,
-            apiUrl = apiUrl.trim(),
-            httpMethod = httpMethod,
-            payloadType = payloadType,
-            additionalValuesJson = AdditionalValuesCodec.encode(additionalValues),
-            expectedResponse = expectedResponse.trim().ifBlank { AppConfigEntity.DEFAULT_EXPECTED_RESPONSE }
-        )
-        dao.upsertAppConfig(config)
+        // Same reasoning as setAppEnabled(): the endpoint and the "catch"
+        // toggle are written together so a concurrent toggle cannot wipe the
+        // endpoint (or a concurrent save reset the toggle).
+        database.withTransaction {
+            val existing = dao.getAppConfig(packageName)
+            val mergedEnabled = existing?.enabled ?: false
+            dao.upsertAppConfig(
+                AppConfigEntity(
+                    packageName = packageName,
+                    appName = appName,
+                    enabled = mergedEnabled,
+                    forwardEnabled = if (mergedEnabled) forwardEnabled else false,
+                    apiUrl = apiUrl.trim(),
+                    httpMethod = httpMethod,
+                    payloadType = payloadType,
+                    additionalValuesJson = AdditionalValuesCodec.encode(additionalValues),
+                    expectedResponse = expectedResponse.trim().ifBlank { AppConfigEntity.DEFAULT_EXPECTED_RESPONSE }
+                )
+            )
+        }
     }
 
     suspend fun getAppConfig(packageName: String): AppConfigEntity? = dao.getAppConfig(packageName)
@@ -153,6 +182,24 @@ class NotificationRepository(private val context: Context) {
     ) {
         if (!dao.isPackageEnabled(packageName)) return
 
+        // The system re-delivers onNotificationPosted() every time a
+        // notification is *updated* (progress tick, action applied, media
+        // metadata refresh) and replays every active notification when the
+        // listener is re-bound. Without de-duplication each of those would
+        // create another history row and another webhook POST for the same
+        // logical notification.
+        if (notificationKey.isNotBlank()) {
+            val candidates = dao.findCandidatesByNotificationKey(
+                packageName = packageName,
+                notificationKey = notificationKey,
+                sincePostedAt = postedAt - DUPLICATE_WINDOW_MILLIS,
+                untilPostedAt = postedAt + DUPLICATE_WINDOW_MILLIS
+            )
+            if (candidates.any { it.hasSameContent(title, text, bigText, subText, infoText) }) {
+                return
+            }
+        }
+
         val id = dao.insertNotification(
             NotificationRecordEntity(
                 packageName = packageName,
@@ -168,12 +215,24 @@ class NotificationRepository(private val context: Context) {
             )
         )
 
-        dao.pruneToLimit(5000)
-
         val appConfig = dao.getAppConfig(packageName)
         if (appConfig?.forwardEnabled == true && appConfig.apiUrl.isNotBlank()) {
             enqueueForward(id)
+        } else {
+            // No forward is scheduled for this record, so it must not keep the
+            // "pending" status: the history prune spares pending rows, and
+            // rows that are never forwarded would accumulate without bound.
+            dao.updateForwardResult(
+                id = id,
+                status = ForwardStatus.SKIPPED,
+                error = "",
+                forwardedAt = 0L
+            )
         }
+
+        // Prune only after the forward has been scheduled: pruning first could
+        // delete the row the pending WorkManager job is about to read.
+        dao.pruneToLimit(HISTORY_LIMIT)
     }
 
     suspend fun getNotificationById(id: Long): NotificationRecordEntity? = dao.getNotificationById(id)
@@ -182,7 +241,15 @@ class NotificationRepository(private val context: Context) {
         dao.updateForwardResult(id, status, error, forwardedAt)
     }
 
-    /** Resets a record back to the pending state so it can be forwarded again (manual resend). */
+    /**
+     * Resets a record back to the pending state so it can be forwarded again
+     * (manual resend).
+     *
+     * The previous error message is kept: the new attempt has not run yet,
+     * so clearing the message would leave the row showing "pending" with no
+     * explanation if the resend never reached the endpoint. The worker
+     * replaces the message with its own result.
+     */
     suspend fun markForwardPending(id: Long) {
         dao.resetForwardStatus(id, ForwardStatus.NOT_SENT)
     }
@@ -232,7 +299,15 @@ class NotificationRepository(private val context: Context) {
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext AppUpdateCheckResult.Failure
+                if (!response.isSuccessful) {
+                    // The most common cause is a release repository that is
+                    // private or gone: GitHub answers 404 to an
+                    // unauthenticated request either way. Log the status so
+                    // the real reason is not hidden behind a generic
+                    // "failed to check for updates".
+                    Log.w(TAG, "Update check against $LATEST_RELEASE_URL returned HTTP ${response.code}")
+                    return@withContext AppUpdateCheckResult.Failure
+                }
 
                 val body = response.body?.string().orEmpty()
                 if (body.isBlank()) return@withContext AppUpdateCheckResult.Failure
@@ -286,8 +361,13 @@ class NotificationRepository(private val context: Context) {
      * Enqueues the forward work for a notification. With [force] = true the
      * work is replaced (cancelling any in-flight retry) so a manual resend
      * always starts a fresh attempt.
+     *
+     * Returns true when the work was scheduled. A failure to schedule is
+     * recorded on the row: without it the notification would sit in the
+     * history as "pending" forever, with no work scheduled and no error
+     * shown.
      */
-    fun enqueueForward(notificationId: Long, force: Boolean = false) {
+    suspend fun enqueueForward(notificationId: Long, force: Boolean = false): Boolean {
         val request = OneTimeWorkRequestBuilder<ForwardNotificationWorker>()
             .setConstraints(
                 Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -300,11 +380,23 @@ class NotificationRepository(private val context: Context) {
             .setInputData(workDataOf(ForwardNotificationWorker.KEY_NOTIFICATION_ID to notificationId))
             .build()
 
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            "forward_notification_$notificationId",
-            if (force) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
-            request
-        )
+        return try {
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "forward_notification_$notificationId",
+                if (force) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+                request
+            )
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not schedule the forward for notification $notificationId", e)
+            updateForwardResult(
+                id = notificationId,
+                status = ForwardStatus.FAILED,
+                error = "Could not schedule the forward: ${e.message ?: e.javaClass.simpleName}",
+                forwardedAt = 0L
+            )
+            false
+        }
     }
 
     companion object {
@@ -324,8 +416,28 @@ class NotificationRepository(private val context: Context) {
             return NotificationRepository(worker.applicationContext)
         }
 
-        private const val PUBLIC_REPO_URL = "https://github.com/rickicode/NotiHook"
-        private const val LATEST_RELEASE_URL = "https://api.github.com/repos/rickicode/NotiHook/releases/latest"
+        /** Maximum number of notification records kept in the local history. */
+        const val HISTORY_LIMIT = 5000
+
+        private const val TAG = "NotiHookRepository"
+
+        /**
+         * How far the post time of a capture may differ from the post time of
+         * an earlier capture of the same notification key for the two to be
+         * considered the same notification.
+         *
+         * The system hands out the *same* key for every notification an app
+         * posts with the same id and tag, so the key alone cannot tell an
+         * update apart from a genuinely new notification. The window keeps
+         * the check tight: a replayed notification (the system re-delivers
+         * every active notification when the listener is re-bound, with the
+         * original post time) and a burst of updates fall inside it, while a
+         * notification posted much later with the same key is still recorded.
+         */
+        const val DUPLICATE_WINDOW_MILLIS = 2_000L
+
+        private const val PUBLIC_REPO_URL = "https://github.com/RMz17X/NotiHook-Private"
+        private const val LATEST_RELEASE_URL = "https://api.github.com/repos/RMz17X/NotiHook-Private/releases/latest"
 
         /**
          * Compares two version strings like "1.10.0" or "1.2-rc1".

@@ -1,5 +1,6 @@
 package com.hijilabs.notihook.worker
 
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.hijilabs.notihook.data.AppConfigEntity
@@ -11,6 +12,7 @@ import com.hijilabs.notihook.data.PayloadType
 import com.hijilabs.notihook.forward.AdditionalValuesCodec
 import com.hijilabs.notihook.forward.ForwardPayloadBuilder
 import com.hijilabs.notihook.forward.ForwardPayloadInput
+import kotlinx.coroutines.CancellationException
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -18,6 +20,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 class ForwardNotificationWorker(
     appContext: android.content.Context,
@@ -25,13 +28,15 @@ class ForwardNotificationWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     private val repository = NotificationRepository.fromWorker(this)
-    private val client = OkHttpClient()
 
     override suspend fun doWork(): Result {
         val notificationId = inputData.getLong(KEY_NOTIFICATION_ID, -1L)
         if (notificationId <= 0) return Result.failure()
 
-        val record = repository.getNotificationById(notificationId) ?: return Result.failure()
+        // A missing record means the row was already removed (for example by a
+        // history prune). Retrying cannot help because the payload is gone, so
+        // the work is reported as done instead of failing forever.
+        val record = repository.getNotificationById(notificationId) ?: return Result.success()
         val appConfig = repository.getAppConfig(record.packageName)
         if (appConfig == null || !appConfig.enabled || !appConfig.forwardEnabled || appConfig.apiUrl.isBlank()) {
             repository.updateForwardResult(record.id, ForwardStatus.SKIPPED, "No app forward config", now())
@@ -39,20 +44,22 @@ class ForwardNotificationWorker(
         }
         val global = repository.getGlobalSettingsSync()
 
-        val payload = ForwardPayloadBuilder.buildPayloadMap(
-            input = ForwardPayloadInput(
-                title = record.title,
-                text = record.text,
-                bigText = record.bigText,
-                subText = record.subText,
-                infoText = record.infoText,
-                name = record.appName,
-                pkg = record.packageName
-            ),
-            additionalValues = AdditionalValuesCodec.decode(appConfig.additionalValuesJson)
-        )
-
         return try {
+            val payload = ForwardPayloadBuilder.buildPayloadMap(
+                input = ForwardPayloadInput(
+                    title = record.title,
+                    text = record.text,
+                    bigText = record.bigText,
+                    subText = record.subText,
+                    infoText = record.infoText,
+                    name = record.appName,
+                    pkg = record.packageName
+                ),
+                // A malformed additional-values blob must not abort the forward;
+                // it is user supplied text that is stored verbatim.
+                additionalValues = AdditionalValuesCodec.decodeOrEmpty(appConfig.additionalValuesJson)
+            )
+
             val response = client.newCall(
                 buildRequestSpec(
                     url = appConfig.apiUrl,
@@ -69,7 +76,12 @@ class ForwardNotificationWorker(
                     Result.success()
                 } else {
                     val error = "HTTP ${response.code}: response does not match expected '${appConfig.expectedResponse}'"
-                    if (response.code >= 500 && !isLastAttempt()) {
+                    // Only a server-side failure is worth another attempt. A
+                    // response that arrived but did not match the configured
+                    // contract will not change when the same payload is sent
+                    // again, so retrying it would deliver the webhook to the
+                    // user's endpoint three times for one notification.
+                    if (isRetryable(response.code) && !isLastAttempt()) {
                         repository.updateForwardResult(record.id, ForwardStatus.RETRYING, error, 0L)
                         Result.retry()
                     } else {
@@ -79,16 +91,38 @@ class ForwardNotificationWorker(
                 }
             }
         } catch (e: IOException) {
+            Log.w(TAG, "Forward attempt ${runAttemptCount + 1}/$MAX_FORWARD_ATTEMPTS failed for notification ${record.id}", e)
+            val error = describe(e, "Network error")
             if (isLastAttempt()) {
-                repository.updateForwardResult(record.id, ForwardStatus.FAILED, e.message ?: "Network error", 0L)
+                repository.updateForwardResult(record.id, ForwardStatus.FAILED, error, 0L)
                 Result.failure()
             } else {
-                repository.updateForwardResult(record.id, ForwardStatus.RETRYING, e.message ?: "Network error", 0L)
+                repository.updateForwardResult(record.id, ForwardStatus.RETRYING, error, 0L)
                 Result.retry()
             }
+        } catch (e: CancellationException) {
+            // The work was cancelled (for example a manual resend replaced it).
+            // Swallowing the cancellation would break structured concurrency
+            // and mark a perfectly good record as failed.
+            throw e
         } catch (e: Exception) {
-            repository.updateForwardResult(record.id, ForwardStatus.FAILED, e.message ?: "Unknown error", 0L)
+            Log.e(TAG, "Forward attempt ${runAttemptCount + 1}/$MAX_FORWARD_ATTEMPTS errored for notification ${record.id}", e)
+            repository.updateForwardResult(record.id, ForwardStatus.FAILED, describe(e, "Unknown error"), 0L)
             Result.failure()
+        }
+    }
+
+    /**
+     * Builds a diagnostic message that keeps the exception type. The bare
+     * message of a network failure is often just "timeout" or "Canceled",
+     * which tells the user nothing about what went wrong.
+     */
+    private fun describe(e: Exception, fallback: String): String {
+        val message = e.message?.takeIf { it.isNotBlank() }
+        return if (message == null) {
+            "${e.javaClass.simpleName}: $fallback"
+        } else {
+            "${e.javaClass.simpleName}: $message"
         }
     }
 
@@ -105,6 +139,29 @@ class ForwardNotificationWorker(
     companion object {
         const val KEY_NOTIFICATION_ID = "notification_id"
 
+        private const val TAG = "NotiHookForward"
+
+        /**
+         * A shared client so connections are reused between forwards. WorkManager
+         * creates a new worker instance for every run, so a per-instance client
+         * would throw away the connection pool each time and pay a fresh TCP +
+         * TLS handshake for every single notification.
+         */
+        private val client: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .build()
+        }
+
+        /**
+         * Only server-side failures are worth retrying. A 4xx means the request
+         * itself is rejected (bad URL, missing key, unauthorized), so repeating
+         * it produces the same rejection.
+         */
+        internal fun isRetryable(code: Int): Boolean = code >= 500
+
         /**
          * Decides whether a forward response counts as successful according to the
          * per-app expected response setting:
@@ -112,12 +169,22 @@ class ForwardNotificationWorker(
          *  - [AppConfigEntity.MODE_STATUS_SUCCESS] or any custom value (e.g. "DONE"):
          *    the response body must report that status (JSON `status` field or,
          *    as a fallback, the raw body containing the value).
-         * A blank setting falls back to accepting any 2xx response.
+         *  - A blank setting falls back to accepting any 2xx response.
+         *
+         * A response that is not 2xx is never a success, whatever the body
+         * says: an endpoint that answers "HTTP 404" with a body that happens
+         * to contain the expected marker has rejected the request, and
+         * recording it as delivered would hide that from the user.
          */
         internal fun responseMatches(expectedResponse: String, code: Int, body: String): Boolean {
             return when {
                 expectedResponse == AppConfigEntity.MODE_HTTP_200 -> code == 200
                 expectedResponse.isBlank() -> code in 200..299
+                // "No Content" responses carry no body at all, so there is
+                // nothing to match against. The endpoint accepted the request,
+                // which is what the user asked for.
+                code == NO_CONTENT_STATUS || code == RESET_CONTENT_STATUS -> true
+                code !in 200..299 -> false
                 else -> bodyContainsStatus(body, expectedResponse)
             }
         }
@@ -126,9 +193,13 @@ class ForwardNotificationWorker(
             if (body.isBlank() || expected.isBlank()) return false
             return try {
                 val json = JSONObject(body)
+                // A JSON null is stored as JSONObject.NULL, and optString()
+                // turns that into the literal string "null" - which is not
+                // blank, so it would wrongly suppress the body fallback.
                 val status = json.optString("status")
+                val statusMissing = status.isBlank() || status.equals("null", ignoreCase = true)
                 status.equals(expected, ignoreCase = true) ||
-                    (status.isBlank() && body.contains(expected, ignoreCase = true))
+                    (statusMissing && body.contains(expected, ignoreCase = true))
             } catch (_: Exception) {
                 body.contains(expected, ignoreCase = true)
             }
@@ -147,13 +218,17 @@ class ForwardNotificationWorker(
         ): RequestSpec {
             val resolvedUserAgent = resolveUserAgent(userAgent)
             return when (method) {
-                HttpMethod.GET -> RequestSpec(
-                    url = ForwardPayloadBuilder.buildGetUrl(url, payload),
-                    method = HttpMethod.GET,
-                    body = null,
-                    userAgent = resolvedUserAgent,
-                    contentType = null
-                )
+                HttpMethod.GET -> {
+                    val fullUrl = ForwardPayloadBuilder.buildGetUrl(url, payload)
+                        ?: throw IllegalArgumentException("Invalid webhook URL: $url")
+                    RequestSpec(
+                        url = fullUrl,
+                        method = HttpMethod.GET,
+                        body = null,
+                        userAgent = resolvedUserAgent,
+                        contentType = null
+                    )
+                }
 
                 else -> {
                     if (payloadType == PayloadType.JSON) {
@@ -185,6 +260,12 @@ class ForwardNotificationWorker(
 
         /** Maximum number of forwarding attempts (initial run + retries) before the record is marked FAILED. */
         private const val MAX_FORWARD_ATTEMPTS = 3
+
+        /** HTTP 204: the request was accepted, the response carries no body. */
+        private const val NO_CONTENT_STATUS = 204
+
+        /** HTTP 205: the request was accepted, the response carries no body. */
+        private const val RESET_CONTENT_STATUS = 205
     }
 }
 

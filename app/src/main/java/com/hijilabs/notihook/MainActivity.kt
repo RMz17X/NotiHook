@@ -97,6 +97,7 @@ import com.hijilabs.notihook.data.ForwardStatus
 import com.hijilabs.notihook.data.HttpMethod
 import com.hijilabs.notihook.data.NotificationRecordEntity
 import com.hijilabs.notihook.data.PayloadType
+import com.hijilabs.notihook.forward.ForwardPayloadBuilder
 import com.hijilabs.notihook.ui.AppUiItem
 import com.hijilabs.notihook.ui.MainViewModel
 import com.hijilabs.notihook.ui.theme.NotiHookTheme
@@ -778,7 +779,7 @@ private fun HistoriesTab(
                         if ((item.forwardStatus == ForwardStatus.FAILED || item.forwardStatus == ForwardStatus.RETRYING) && item.forwardError.isNotBlank()) {
                             Text(stringResource(R.string.history_error, item.forwardError), style = MaterialTheme.typography.bodySmall)
                         }
-                        if (item.forwardStatus == ForwardStatus.FAILED) {
+                        if (ForwardStatus.canResend(item.forwardStatus)) {
                             TextButton(onClick = { onResend(item) }) {
                                 Text(stringResource(R.string.history_resend))
                             }
@@ -818,7 +819,7 @@ private fun HistoriesTab(
                 }
             },
             confirmButton = {
-                if (selectedItem.forwardStatus == ForwardStatus.FAILED) {
+                if (ForwardStatus.canResend(selectedItem.forwardStatus)) {
                     TextButton(onClick = {
                         onResend(selectedItem)
                         selected = null
@@ -832,7 +833,7 @@ private fun HistoriesTab(
                 }
             },
             dismissButton = {
-                if (selectedItem.forwardStatus == ForwardStatus.FAILED) {
+                if (ForwardStatus.canResend(selectedItem.forwardStatus)) {
                     TextButton(onClick = { selected = null }) {
                         Text(stringResource(R.string.close))
                     }
@@ -1645,8 +1646,15 @@ private fun validateForwardConfig(context: android.content.Context, apiUrl: Stri
             }
 
             val parts = line.split("=", limit = 2)
-            if (parts[0].trim().isBlank()) {
+            val key = parts[0].trim()
+            if (key.isBlank()) {
                 return context.getString(R.string.validation_additional_value_key, lineNumber)
+            }
+            if (ForwardPayloadBuilder.isReservedPayloadKey(key)) {
+                // The notification fields always win over the additional
+                // values, so a key that collides with one would be dropped
+                // silently on every forward.
+                return context.getString(R.string.validation_additional_value_reserved, key)
             }
         }
 

@@ -131,7 +131,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     apiUrl = existing.apiUrl,
                     httpMethod = existing.httpMethod,
                     payloadType = existing.payloadType,
-                    additionalValuesEditor = mapToEditor(AdditionalValuesCodec.decode(existing.additionalValuesJson)),
+                    additionalValuesEditor = mapToEditor(AdditionalValuesCodec.decodeOrEmpty(existing.additionalValuesJson)),
                     expectedResponse = existing.expectedResponse
                 )
             }
@@ -182,6 +182,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             // Reset to pending first so the history shows it is being re-sent,
             // then enqueue a fresh forward attempt (replacing any old work).
+            // The reset keeps the previous error message; the worker replaces
+            // it once the new attempt produces its own result. Resetting
+            // after the enqueue would risk overwriting the worker's result
+            // with "pending" if the worker happened to finish first.
             repository.markForwardPending(record.id)
             repository.enqueueForward(record.id, force = true)
         }

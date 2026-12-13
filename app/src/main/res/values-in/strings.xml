@@ -78,7 +78,7 @@
     <string name="about_body">Aplikasi ini menangkap notifikasi dari aplikasi yang Anda pilih, menyimpan histori secara lokal, dan bisa meneruskan data ke API secara opsional.</string>
     <string name="about_features">Fitur utama: filter aplikasi, histori notifikasi, verifikasi izin background, dan auto-forward dengan User-Agent global.</string>
     <string name="about_open_source">Untuk mengunduh versi terbaru aplikasi, buka repository ini:</string>
-    <string name="about_repository_url">https://github.com/rickicode/NotiHook</string>
+    <string name="about_repository_url">https://github.com/RMz17X/NotiHook-Private</string>
     <string name="update_dialog_title">Update v%1$s tersedia</string>
     <string name="update_dialog_body">Versi NotiHook yang lebih baru tersedia untuk diunduh.</string>
     <string name="update_release_notes_fallback">Catatan rilis tersedia di halaman GitHub Release terbaru.</string>
@@ -126,4 +126,5 @@
     <string name="validation_api_url_invalid">API URL harus valid dan diawali http:// atau https://</string>
     <string name="validation_additional_value_format">Additional value baris %1$d harus format key=value</string>
     <string name="validation_additional_value_key">Key additional value di baris %1$d tidak boleh kosong</string>
+    <string name="validation_additional_value_reserved">"%1$s" diisi oleh notifikasi itu sendiri dan tidak bisa dipakai sebagai additional value</string>
 </resources>

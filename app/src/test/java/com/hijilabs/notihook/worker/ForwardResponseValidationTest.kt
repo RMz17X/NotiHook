@@ -79,4 +79,41 @@ class ForwardResponseValidationTest {
     fun `empty body never matches a status`() {
         assertFalse(ForwardNotificationWorker.responseMatches("DONE", 200, ""))
     }
+
+    @Test
+    fun `a non 2xx response is never a success even when the body matches`() {
+        // The endpoint rejected the request. Recording it as delivered would
+        // hide that from the user.
+        assertFalse(ForwardNotificationWorker.responseMatches("DONE", 404, """{"status":"DONE"}"""))
+        assertFalse(ForwardNotificationWorker.responseMatches("DONE", 400, """{"status":"DONE"}"""))
+        assertFalse(ForwardNotificationWorker.responseMatches("DONE", 500, """{"status":"DONE"}"""))
+        assertFalse(ForwardNotificationWorker.responseMatches(AppConfigEntity.MODE_STATUS_SUCCESS, 403, """{"status":"success"}"""))
+    }
+
+    @Test
+    fun `no content is accepted because there is no body to match`() {
+        // A webhook receiver that answers 204 has accepted the request; there
+        // is no body, so there is nothing to validate.
+        assertTrue(ForwardNotificationWorker.responseMatches("DONE", 204, ""))
+        assertTrue(ForwardNotificationWorker.responseMatches(AppConfigEntity.MODE_STATUS_SUCCESS, 204, ""))
+        assertTrue(ForwardNotificationWorker.responseMatches("DONE", 205, ""))
+    }
+
+    @Test
+    fun `a json null status falls back to searching the body`() {
+        // org.json turns a JSON null into the literal string "null", which is
+        // not blank, so it must not disable the body fallback.
+        assertTrue(ForwardNotificationWorker.responseMatches("DONE", 200, """{"status":null,"result":"DONE"}"""))
+        assertTrue(ForwardNotificationWorker.responseMatches("DONE", 200, """{"status":null,"message":"DONE"}"""))
+    }
+
+    @Test
+    fun `a json null status without the marker still does not match`() {
+        assertFalse(ForwardNotificationWorker.responseMatches("DONE", 200, """{"status":null}"""))
+    }
+
+    @Test
+    fun `a missing status field falls back to searching the body`() {
+        assertTrue(ForwardNotificationWorker.responseMatches("DONE", 200, """{"result":"DONE"}"""))
+    }
 }

@@ -57,6 +57,16 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    testOptions {
+        unitTests {
+            // android.util.Log throws "not mocked" on the JVM, so any code
+            // path that logs would fail the unit tests instead of the
+            // behaviour being asserted. Returning the default value turns
+            // the logging calls into no-ops.
+            isReturnDefaultValues = true
+        }
+    }
+
     signingConfigs {
         if (hasReleaseKeystore) {
             create("release") {

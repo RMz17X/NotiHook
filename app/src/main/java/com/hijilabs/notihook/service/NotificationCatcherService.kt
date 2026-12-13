@@ -3,17 +3,34 @@ package com.hijilabs.notihook.service
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.Log
 import com.hijilabs.notihook.data.NotificationRepository
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 class NotificationCatcherService : NotificationListenerService() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private companion object {
+        const val TAG = "NotiHookCatcher"
+    }
+
+    // A failing ingest must never take the whole app down: the listener runs
+    // for the whole session and a transient storage error would otherwise
+    // reach the thread's default uncaught-exception handler and kill the
+    // process (SupervisorJob only isolates sibling coroutines, it does not
+    // absorb exceptions).
+    private val scope = CoroutineScope(
+        SupervisorJob() +
+            Dispatchers.IO +
+            CoroutineExceptionHandler { _, e -> Log.e(TAG, "Notification ingest failed", e) }
+    )
     // Reuse a single repository instance instead of building one (and its
     // OkHttpClient/connection pool) for every posted notification.
     private val repository by lazy { NotificationRepository(applicationContext) }
@@ -36,25 +53,37 @@ class NotificationCatcherService : NotificationListenerService() {
         val subText = extras.getCharSequence("android.subText")?.toString().orEmpty()
         val infoText = extras.getCharSequence("android.infoText")?.toString().orEmpty()
 
-        val rawExtras = JSONObject().apply {
-            extras.keySet().forEach { key ->
-                put(key, extras.valueAsString(key))
-            }
-        }.toString()
+        val rawExtras = try {
+            JSONObject().apply {
+                extras.keySet().forEach { key ->
+                    put(key, extras.valueAsString(key))
+                }
+            }.toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to serialize notification extras", e)
+            "{}"
+        }
 
         scope.launch {
-            repository.ingestNotification(
-                packageName = packageName,
-                appName = appName,
-                title = title,
-                text = text,
-                bigText = bigText,
-                subText = subText,
-                infoText = infoText,
-                notificationKey = safeSbn.key.orEmpty(),
-                postedAt = safeSbn.postTime,
-                rawExtras = rawExtras,
-            )
+            // onDestroy() cancels this scope. If the cancellation lands between
+            // storing the record and scheduling the forward, the notification
+            // would be stored as NOT_SENT and never forwarded. NonCancellable
+            // keeps the store+schedule pair atomic with respect to the
+            // service teardown.
+            withContext(NonCancellable) {
+                repository.ingestNotification(
+                    packageName = packageName,
+                    appName = appName,
+                    title = title,
+                    text = text,
+                    bigText = bigText,
+                    subText = subText,
+                    infoText = infoText,
+                    notificationKey = safeSbn.key.orEmpty(),
+                    postedAt = safeSbn.postTime,
+                    rawExtras = rawExtras,
+                )
+            }
         }
     }
 
