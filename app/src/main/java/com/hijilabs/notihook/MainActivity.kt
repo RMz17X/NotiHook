@@ -164,6 +164,16 @@ private fun MainScreen(
     val appUpdate by viewModel.appUpdateState.collectAsState()
     val updateCheckInProgress by viewModel.updateCheckInProgressState.collectAsState()
     val updateCheckToastMessage by viewModel.updateCheckToastMessageState.collectAsState()
+    val configSaveToken by viewModel.configSaveTokenState.collectAsState()
+
+    // Saving the per-app configuration keeps the configuration screen
+    // open, so the "saved" feedback is announced here instead of by
+    // closing the screen.
+    LaunchedEffect(configSaveToken) {
+        if (configSaveToken == null) return@LaunchedEffect
+        Toast.makeText(context, R.string.app_settings_saved_toast, Toast.LENGTH_SHORT).show()
+        viewModel.consumeConfigSaveToken()
+    }
 
     val editing = editingConfig
     if (editing != null) {

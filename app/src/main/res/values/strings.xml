@@ -113,6 +113,7 @@
     <string name="key_value_per_line">key=value per line</string>
     <string name="additional_values_example">Example: apikey=hijilabs</string>
     <string name="app_settings_api_save">Save API Settings</string>
+    <string name="app_settings_saved_toast">Saved</string>
     <string name="expected_response_section">Expected Response</string>
     <string name="expected_response_body">Forward is only marked successful when the API response matches the selected criteria.</string>
     <string name="expected_response_custom">Custom</string>

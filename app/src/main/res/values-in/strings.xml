@@ -113,6 +113,7 @@
     <string name="key_value_per_line">key=value per baris</string>
     <string name="additional_values_example">Contoh: apikey=hijilabs</string>
     <string name="app_settings_api_save">Simpan Pengaturan API</string>
+    <string name="app_settings_saved_toast">Tersimpan</string>
     <string name="expected_response_section">Respons yang Diharapkan</string>
     <string name="expected_response_body">Forward dianggap berhasil hanya jika respons API sesuai kriteria yang dipilih.</string>
     <string name="expected_response_custom">Custom</string>
