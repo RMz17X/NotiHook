@@ -168,12 +168,12 @@ jobs:
       - name: Upload asset to GitHub release
         shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          public_repo="rickicode/NotiHook"
+          public_repo="${GITHUB_REPOSITORY}"
           if [[ -z "${GITHUB_TOKEN}" ]]; then
-            echo "Missing secret PUBLIC_REPO_TOKEN" >&2
+            echo "Missing GITHUB_TOKEN" >&2
             exit 1
           fi
 
