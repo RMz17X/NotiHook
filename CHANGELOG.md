@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.5
+
+### Bugfixes
+
+- Simpan konfigurasi tidak lagi menutup layar.
+- Fix audit lanjutan: batas backlog pending, status cek update, kontrak response.
+
 ## v1.0.3
 
 ### Bugfixes
