@@ -2,7 +2,7 @@
 
 Semua perubahan penting untuk proyek ini akan dicatat di file ini.
 
-## Unreleased
+## v1.0.2
 
 ### Features
 
